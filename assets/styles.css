@@ -446,7 +446,7 @@ span.schedule-times { display: inline; color: inherit; font-size: inherit; font-
 .drama-library-table .data-table thead { position: sticky; top: 0; z-index: 4; }
 .drama-library-table .data-table th { box-shadow: 0 1px 0 var(--line); }
 .drama-progress-table { max-height: calc(100vh - 245px); overflow: auto; }
-.drama-progress-page { height: 100%; grid-template-rows: minmax(0, 1fr); }
+.drama-progress-page { height: 100%; grid-template-rows: auto minmax(0, 1fr); }
 .drama-progress-page > .section { min-height: 0; display: flex; flex-direction: column; overflow: hidden; }
 .drama-progress-page .drama-progress-table { min-height: 0; max-height: none; flex: 1 1 auto; overscroll-behavior: contain; }
 .drama-progress-table .data-table thead { position: sticky; top: 0; z-index: 4; }
@@ -1122,6 +1122,9 @@ button.media-batch-status.is-incomplete:hover, .media-missing-status:hover { bor
 .package-selectable-card.is-selected .package-card { box-shadow:0 0 0 2px var(--green); }
 
 /* Read-only package history scoped to completed dramas. */
+.drama-kind-tabs { display: flex; gap: 8px; border-bottom: 1px solid var(--line); padding-bottom: 12px; }
+.drama-kind-tab { border: 1px solid var(--line); border-radius: 6px; padding: 10px 20px; background: var(--surface, #fff); color: var(--muted); cursor: pointer; font: inherit; }
+.drama-kind-tab.is-active { border-color: var(--green); background: var(--green); color: #fff; }
 .drama-progress-table.has-package-usage .data-table th:nth-child(16) { width: 180px; }
 .drama-progress-table.has-package-usage .data-table th:nth-child(17) { width: 104px; }
 .drama-progress-packages-cell { text-align: center; }

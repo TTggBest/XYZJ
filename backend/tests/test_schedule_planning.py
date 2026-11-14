@@ -347,7 +347,7 @@ def test_schedule_plan_migration_can_upgrade_and_downgrade_in_isolation():
     from sqlalchemy import inspect
     root=Path(__file__).resolve().parents[2]
     config=Config(str(root/'alembic.ini'));config.set_main_option('script_location',str(root/'backend/alembic'))
-    assert ScriptDirectory.from_config(config).get_heads()==['f23a20261105']
+    assert ScriptDirectory.from_config(config).get_heads()==['f24a20261115']
     spec=importlib.util.spec_from_file_location('schedule_plan_migration',root/'backend/alembic/versions/f21e20261102_channel_schedule_plans.py')
     migration=importlib.util.module_from_spec(spec);spec.loader.exec_module(migration)
     engine=create_engine('sqlite://')

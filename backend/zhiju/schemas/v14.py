@@ -1,6 +1,7 @@
 from typing import Literal
 
 from pydantic import BaseModel, ConfigDict, Field
+from zhiju.schemas.operations import DramaKind
 
 
 class V14SettingsWrite(BaseModel):
@@ -14,6 +15,7 @@ class V14SettingsWrite(BaseModel):
     workflow_version_id: str = 'builtin-v14'
     analysis_skill_version_id: str = 'builtin-xy-yt-report-v2'
     scheduling_skill_version_id: str = 'builtin-channel-scheduling-v1'
+    default_schedule_drama_kind: DramaKind = 'ai_live_action'
 
 
 class ClaimRequest(BaseModel):

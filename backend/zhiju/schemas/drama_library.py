@@ -3,7 +3,7 @@ from typing import Literal
 
 from pydantic import BaseModel, Field, field_validator
 
-from zhiju.schemas.operations import DramaAliasRead, DramaCoreTermInput, DramaCoreTermRead
+from zhiju.schemas.operations import DramaAliasRead, DramaCoreTermInput, DramaCoreTermRead,DramaKind
 from zhiju.schemas.drama_progress import DramaProductionStateRead
 
 
@@ -11,6 +11,7 @@ DramaStatus = Literal["active", "expired", "blocked", "archived"]
 
 
 class DramaLibraryWrite(BaseModel):
+    drama_kind: DramaKind = 'ai_live_action'
     chinese_title: str = Field(min_length=1, max_length=255)
     baidu_cloud_url: str | None = Field(default=None, max_length=1000)
     content_summary: str | None = None
@@ -56,6 +57,7 @@ class DramaLibraryBulkRequest(BaseModel):
 
 class DramaLibraryCsvRequest(BaseModel):
     content: str = Field(min_length=1)
+    drama_kind: DramaKind = 'ai_live_action'
 
 
 class DramaLibraryBulkRowResult(BaseModel):
@@ -83,6 +85,7 @@ class DramaLibrarySummary(BaseModel):
 
 
 class DramaLibraryRow(BaseModel):
+    drama_kind: DramaKind
     source_language: str | None = None
     id: str
     drama_number: int

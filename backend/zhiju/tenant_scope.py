@@ -193,6 +193,7 @@ TENANT_ROUTES: frozenset[RouteKey] = frozenset({
     ("GET", "/api/v3/schedules/{schedule_id}/youtube-review"),
     ("GET", "/api/v3/schedules/channel-view"),
     ("GET", "/api/v3/schedules/eligible-dramas"),
+    ("GET", "/api/v3/schedule-planning/defaults"),
     ("GET", "/api/v3/schedules/overview"),
     ("GET", "/api/v3/settings/channel-drama-types"),
     ("GET", "/api/v3/settings/channel-initialization-rules"),

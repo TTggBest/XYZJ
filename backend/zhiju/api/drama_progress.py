@@ -14,6 +14,7 @@ from zhiju.schemas.drama_progress import (
     ZhiheProgressSyncResult,
 )
 from zhiju.services.channel import NotFoundError
+from zhiju.schemas.operations import DramaKind
 from zhiju.services.drama_progress import (
     complete_cloud_download,
     get_drama_progress,
@@ -49,6 +50,7 @@ def get_progress_page(
         "not_started", "in_progress", "completed", "failed", "completed_or_in_progress",
     ] | None = None,
     session: Session = Depends(get_tenant_db),
+    drama_kind: DramaKind | None = None,
 ) -> DramaProgressPage:
     if node_status and not node:
         raise HTTPException(status_code=422, detail="请先选择制作节点")
@@ -63,6 +65,7 @@ def get_progress_page(
         current_node=current_node,
         node=node,
         node_status=node_status,
+        drama_kind=drama_kind,
     )
 
 

@@ -217,6 +217,7 @@ def list_drama_progress(
     current_node: str | None = None,
     node: str | None = None,
     node_status: str | None = None,
+    drama_kind: str | None = None,
 ) -> dict[str, object]:
     statement = (
         select(Drama, DramaProductionState)
@@ -231,6 +232,8 @@ def list_drama_progress(
         )
     if batch_name:
         statement = statement.where(Drama.batch_name == batch_name)
+    if drama_kind:
+        statement = statement.where(Drama.drama_kind == drama_kind)
     rows = []
     for drama, state in session.execute(statement):
         item = {

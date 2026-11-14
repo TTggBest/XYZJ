@@ -129,13 +129,14 @@ def _is_schedulable_drama(drama: Drama, production_state: DramaProductionState |
     )
 
 
-def list_schedulable_dramas(session: Session) -> list[dict[str, object]]:
+def list_schedulable_dramas(session: Session, drama_kind: str | None = None) -> list[dict[str, object]]:
     rows = session.execute(
         select(Drama, DramaProductionState)
         .join(DramaProductionState, DramaProductionState.drama_id == Drama.id)
         .where(
             Drama.status == "active",
             DramaProductionState.is_production_excluded.is_(False),
+            *([Drama.drama_kind == drama_kind] if drama_kind else []),
             *(getattr(DramaProductionState, field) == "completed" for field in SCHEDULABLE_PRODUCTION_FIELDS),
         )
         .order_by(Drama.drama_number)
@@ -853,6 +854,8 @@ def create_schedule(session: Session, channel_id: str, payload: ScheduleCreate) 
     channel = _active_channel(session, channel_id, lock=True)
     require_tenant_entity(session, Drama, payload.drama_id)
     drama = _require_schedulable_drama(session, payload.drama_id)
+    if payload.drama_kind and drama.drama_kind != payload.drama_kind:
+        raise ConflictError('所选剧目不属于本次排期剧种')
     slot = require_tenant_entity(session, ChannelPublishSlot, payload.publish_slot_id)
     if slot.channel_id != channel_id or slot.status != "active":
         raise ConflictError("发布时间档位无效或不属于当前频道")
@@ -877,7 +880,7 @@ def create_schedule(session: Session, channel_id: str, payload: ScheduleCreate) 
     schedule = ChannelScheduleEntry(
         channel_id=channel_id,
         channel_dna_version_id=dna_version.id if dna_version else None,
-        **payload.model_dump(),
+        **payload.model_dump(exclude={'drama_kind'}),
         planned_local_time=local_aware.replace(tzinfo=None),
         planned_beijing_time=beijing_aware.replace(tzinfo=None),
         planned_utc_time=utc_aware.replace(tzinfo=None),

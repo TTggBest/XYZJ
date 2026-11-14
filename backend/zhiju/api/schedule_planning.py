@@ -6,11 +6,13 @@ from sqlalchemy.orm import Session
 from zhiju.auth_context import get_tenant_db
 from zhiju.api.v14 import operator, bound_host, call
 from zhiju.services import schedule_planning as service
+from zhiju.schemas.operations import DramaKind
 
 router=APIRouter(prefix='/v3',tags=['channel-scheduling'])
 
 
 class PlanCreate(BaseModel):
+    drama_kind: DramaKind | None = None
     start_date: date
     end_date: date
     daily_count: int = Field(ge=1,le=10)
@@ -34,6 +36,11 @@ class Resume(BaseModel):
     stopped_confirmed: bool = False
 
 
+@router.get('/schedule-planning/defaults')
+def defaults(s:Session=Depends(get_tenant_db)):
+    return service.planning_defaults(s)
+
+
 @router.get('/schedule-planning/workspace')
 def workspace(page:int=Query(1,ge=1),page_size:int=Query(20,ge=1,le=50),
               status:Literal['active','all','queued','running','failed','ready','applied','cancelled']='active',
@@ -48,7 +55,7 @@ def listing(channel_id:str,s:Session=Depends(get_tenant_db)):
 
 @router.post('/channels/{channel_id}/schedule-plans')
 def create(channel_id:str,body:PlanCreate,s:Session=Depends(get_tenant_db),p=Depends(operator)):
-    return service.read(call(service.create_plan,s,channel_id,body.start_date,body.end_date,body.daily_count,body.slot_topics,executor_protocol=body.executor_protocol))
+    return service.read(call(service.create_plan,s,channel_id,body.start_date,body.end_date,body.daily_count,body.slot_topics,executor_protocol=body.executor_protocol,drama_kind=body.drama_kind))
 
 
 @router.get('/schedule-plans/{plan_id}')

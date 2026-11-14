@@ -31,7 +31,7 @@ from zhiju.services.operations import normalize_drama_title
 from zhiju.tenant_repository import require_tenant_entity
 
 
-def _summary(session: Session) -> dict[str, int]:
+def _summary(session: Session, drama_kind: str | None = None) -> dict[str, int]:
     now = datetime.now(timezone.utc)
     soon = now + timedelta(days=30)
     total, active, expiring, archived = session.execute(
@@ -46,7 +46,7 @@ def _summary(session: Session) -> dict[str, int]:
                 Integer,
             )),
             func.sum(cast(Drama.status == "archived", Integer)),
-        )
+        ).where(*([Drama.drama_kind==drama_kind] if drama_kind else []))
     ).one()
     return {
         "total": int(total or 0),
@@ -68,6 +68,7 @@ def list_drama_library(
     batch_name: str | None = None,
     expires_from: datetime | None = None,
     expires_to: datetime | None = None,
+    drama_kind: str | None = None,
 ) -> dict[str, object]:
     language_counts = (
         select(
@@ -87,6 +88,8 @@ def list_drama_library(
         .subquery()
     )
     filters = []
+    if drama_kind:
+        filters.append(Drama.drama_kind==drama_kind)
     if search:
         normalized = normalize_drama_title(search)
         filters.append(or_(Drama.normalized_title.contains(normalized), Drama.drama_code.contains(search.strip())))
@@ -138,7 +141,7 @@ def list_drama_library(
         "page_size": page_size,
         "total": total,
         "pages": ceil(total / page_size) if total else 0,
-        "summary": _summary(session),
+        "summary": _summary(session,drama_kind),
     }
 
 
@@ -284,6 +287,8 @@ def _apply_write(drama: Drama, payload: DramaLibraryWrite) -> bool:
     values["normalized_title"] = normalize_drama_title(payload.chinese_title)
     changed = False
     for field, value in values.items():
+        if field=='drama_kind' and field not in payload.model_fields_set:
+            continue
         if getattr(drama, field) != value:
             setattr(drama, field, value)
             changed = True
@@ -298,7 +303,9 @@ def update_drama_library_item(
     drama = _require_drama(session, drama_id)
     normalized = normalize_drama_title(payload.chinese_title)
     _assert_title_available(session, normalized, drama.id)
-    _apply_write(drama, DramaLibraryWrite.model_validate(payload.model_dump(exclude={"aliases", "core_terms"})))
+    values=payload.model_dump(exclude={"aliases", "core_terms"})
+    if 'drama_kind' not in payload.model_fields_set:values.pop('drama_kind',None)
+    _apply_write(drama, DramaLibraryWrite.model_validate(values))
     if payload.aliases is not None:
         normalized_aliases = [(alias.strip(), normalize_drama_title(alias)) for alias in payload.aliases if alias.strip()]
         if len({normalized, *(value for _, value in normalized_aliases)}) != len(normalized_aliases) + 1:
@@ -319,7 +326,7 @@ def update_drama_library_item(
     return get_drama_library_detail(session, drama.id)
 
 
-def bulk_upsert_dramas(session: Session, payload: DramaLibraryBulkRequest) -> dict[str, object]:
+def bulk_upsert_dramas(session: Session, payload: DramaLibraryBulkRequest, *, default_drama_kind: str = 'ai_live_action') -> dict[str, object]:
     normalized_titles = [normalize_drama_title(row.chinese_title) for row in payload.rows]
     if len(set(normalized_titles)) != len(normalized_titles):
         raise ConflictError("批量数据中存在重复剧名")
@@ -333,11 +340,13 @@ def bulk_upsert_dramas(session: Session, payload: DramaLibraryBulkRequest) -> di
         drama = existing.get(normalized)
         if drama is None:
             _assert_title_available(session, normalized)
+            values=row.model_dump()
+            if 'drama_kind' not in row.model_fields_set:values['drama_kind']=default_drama_kind
             drama = Drama(
                 drama_code=f"DRM-{datetime.now(timezone.utc):%Y%m%d}-{__import__('uuid').uuid4().hex[:8].upper()}",
                 normalized_title=normalized,
                 source_type="manual",
-                **row.model_dump(),
+                **values,
             )
             session.add(drama)
             session.flush()
@@ -372,6 +381,10 @@ def parse_drama_csv(content: str) -> DramaLibraryBulkRequest:
         raise ConflictError("CSV 缺少必要列：作品名称")
     rows = []
     for row_number, row in enumerate(reader, start=2):
+        kind=(row.get('剧种') or '').strip()
+        kind_map={'AI真人剧':'ai_live_action','AI 真人剧':'ai_live_action','真人剧':'live_action',
+                  'ai_live_action':'ai_live_action','live_action':'live_action'}
+        if kind and kind not in kind_map:raise ConflictError(f'CSV 第 {row_number} 行剧种不正确：{kind}')
         title = (row.get("作品名称") or "").strip()
         if not title:
             raise ConflictError(f"CSV 第 {row_number} 行缺少作品名称")
@@ -391,6 +404,7 @@ def parse_drama_csv(content: str) -> DramaLibraryBulkRequest:
         if status not in {"active", "expired", "blocked", "archived"}:
             raise ConflictError(f"CSV 第 {row_number} 行状态不正确：{source_status}")
         rows.append(DramaLibraryWrite(
+            **({'drama_kind':kind_map[kind]} if kind else {}),
             chinese_title=title,
             baidu_cloud_url=(row.get("百度网盘链接") or "").strip() or None,
             content_summary=(row.get("内容概述") or "").strip() or None,

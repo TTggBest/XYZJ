@@ -26,7 +26,11 @@ class DramaCoreTermRead(DramaCoreTermInput):
     id: str
 
 
+DramaKind = Literal['ai_live_action','live_action']
+
+
 class DramaCreate(BaseModel):
+    drama_kind: DramaKind = 'ai_live_action'
     chinese_title: str = Field(min_length=1, max_length=255)
     aliases: list[str] = Field(default_factory=list)
     baidu_cloud_url: str | None = Field(default=None, max_length=1000)
@@ -49,6 +53,7 @@ class DramaCreate(BaseModel):
 
 
 class DramaRead(BaseModel):
+    drama_kind: DramaKind
     id: str
     drama_number: int
     drama_code: str
@@ -309,6 +314,7 @@ class CommunitySlotStatusChange(BaseModel):
 
 
 class ScheduleCreate(BaseModel):
+    drama_kind: DramaKind | None = None
     drama_id: str
     playlist_id: str | None = None
     publish_slot_id: str

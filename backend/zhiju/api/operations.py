@@ -18,6 +18,7 @@ from zhiju.schemas.operations import (
     CommunitySlotStatusChange,
     DramaCreate,
     DramaRead,
+    DramaKind,
     DramaTranslationRead,
     DramaTranslationMatrixRow,
     DramaTranslationUpsert,
@@ -395,8 +396,8 @@ def get_schedules(
 
 
 @router.get("/schedules/eligible-dramas", response_model=list[DramaRead])
-def get_schedulable_dramas(session: Session = Depends(get_tenant_db)) -> list[DramaRead]:
-    return list_schedulable_dramas(session)
+def get_schedulable_dramas(session: Session = Depends(get_tenant_db), drama_kind: DramaKind | None = None) -> list[DramaRead]:
+    return list_schedulable_dramas(session,drama_kind)
 
 
 @router.get("/schedules/channel-view", response_model=ChannelSchedulePage)

@@ -46,6 +46,7 @@ class Drama(TenantOwnedMixin, IdMixin, TimestampMixin, Base):
     __table_args__ = (
         CheckConstraint("status IN ('active','expired','blocked','archived')", name="valid_status"),
         CheckConstraint("source_type IN ('manual','feishu')", name="valid_source_type"),
+        CheckConstraint("drama_kind IN ('ai_live_action','live_action')", name="valid_drama_kind"),
         UniqueConstraint("tenant_id", "drama_code", name="uq_dramas_tenant_drama_code"),
         UniqueConstraint("tenant_id", "normalized_title", name="uq_dramas_tenant_normalized_title"),
         Index("ix_dramas_status_expiry", "status", "expires_at"),
@@ -55,6 +56,7 @@ class Drama(TenantOwnedMixin, IdMixin, TimestampMixin, Base):
     drama_number: Mapped[int] = mapped_column(BigInteger, nullable=False, unique=True, autoincrement=True, comment="剧库自增编号")
     drama_code: Mapped[str] = mapped_column(String(40), nullable=False, comment="系统自动生成的可读剧库ID")
     chinese_title: Mapped[str] = mapped_column(String(255), nullable=False, comment="中文主剧名")
+    drama_kind: Mapped[str] = mapped_column(String(24), nullable=False, server_default="ai_live_action", comment="剧种：ai_live_action AI真人剧；live_action 真人剧")
     source_language: Mapped[str | None] = mapped_column(String(10), nullable=True, comment="原始语言：zh中文原片，en英语原片；未确认留空")
     normalized_title: Mapped[str] = mapped_column(String(255), nullable=False, comment="用于完全匹配的规范化主剧名")
     comprehensive_score: Mapped[Decimal | None] = mapped_column(Numeric(8, 2), comment="飞书剧库综合评分")

@@ -29,6 +29,7 @@ from zhiju.services.identity import ConflictError
 
 from zhiju.schemas.drama_packages import DramaPackageHistory,DramaPackageDetail
 from zhiju.services import drama_packages
+from zhiju.schemas.operations import DramaKind
 
 router = APIRouter(prefix="/v3", tags=["drama-library"])
 
@@ -48,6 +49,7 @@ def get_library(
     batch_name: str | None = None,
     expires_from: datetime | None = None,
     expires_to: datetime | None = None,
+    drama_kind: DramaKind | None = None,
     session: Session = Depends(get_tenant_db),
 ) -> DramaLibraryPage:
     return list_drama_library(
@@ -61,6 +63,7 @@ def get_library(
         batch_name=batch_name,
         expires_from=expires_from,
         expires_to=expires_to,
+        drama_kind=drama_kind,
     )
 
 
@@ -132,7 +135,7 @@ def post_library_bulk_csv(
     session: Session = Depends(get_tenant_db),
 ) -> DramaLibraryBulkResult:
     try:
-        return bulk_upsert_dramas(session, parse_drama_csv(payload.content))
+        return bulk_upsert_dramas(session, parse_drama_csv(payload.content),default_drama_kind=payload.drama_kind)
     except ConflictError as exc:
         raise _raise(exc) from exc
 

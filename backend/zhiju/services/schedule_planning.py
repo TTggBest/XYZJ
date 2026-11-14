@@ -88,7 +88,12 @@ def language_code(aliases, value):
     return aliases.get(key,key)
 
 
-def candidate_pool(session,channel):
+def planning_defaults(session):
+    setting=session.scalar(select(V14Setting))
+    return {'drama_kind':setting.payload.get('default_schedule_drama_kind','ai_live_action') if setting else 'ai_live_action'}
+
+
+def candidate_pool(session,channel,drama_kind=None):
     used=set(session.scalars(select(ChannelScheduleEntry.drama_id).where(
         ChannelScheduleEntry.channel_id==channel.id,ChannelScheduleEntry.status.not_in(['cancelled','replaced']))))
     states={r.drama_id:r for r in session.scalars(select(DramaProductionState))}
@@ -96,7 +101,7 @@ def candidate_pool(session,channel):
     language=language_code(aliases,channel.default_language)
     if not language:raise ConflictError('频道未配置语言')
     pool=[];excluded={'history':0,'language_unknown':0,'language_unfinished':0,'plot_missing':0,'duration_short':0}
-    for drama in operations.list_schedulable_dramas(session):
+    for drama in operations.list_schedulable_dramas(session,drama_kind):
         if drama['id'] in used:excluded['history']+=1;continue
         state=states[drama['id']]
         if state.finished_languages is None:excluded['language_unknown']+=1;continue
@@ -213,7 +218,7 @@ def available_playlists(session, channel_id, *, lock=False):
     ]
 
 
-def create_plan(session,channel_id,start_date,end_date,daily_count,slot_topics=None,*,executor_protocol=None):
+def create_plan(session,channel_id,start_date,end_date,daily_count,slot_topics=None,*,executor_protocol=None,drama_kind=None):
     channel = operations._active_channel(session, channel_id, lock=True)
     if end_date<start_date or (end_date-start_date).days>=31 or not 1<=daily_count<=10:
         raise ConflictError('请选择 1～31 天的日期范围和有效每日更新数量')
@@ -233,6 +238,8 @@ def create_plan(session,channel_id,start_date,end_date,daily_count,slot_topics=N
         raise ConflictError('频道已有排期规划任务，请先完成或取消')
     setting=session.scalar(select(V14Setting))
     if not setting:raise ConflictError('请先配置 Codex 执行主机和模型')
+    drama_kind=drama_kind or setting.payload.get('default_schedule_drama_kind','ai_live_action')
+    if drama_kind not in ('ai_live_action','live_action'):raise ConflictError('请选择有效剧种')
     slots = cadence_slots(session, channel_id, daily_count)
     if uses_v2 and slot_topics is None:
         raise ConflictError('AI 排期需要为每个档位选择主题材或辅题材')
@@ -253,7 +260,7 @@ def create_plan(session,channel_id,start_date,end_date,daily_count,slot_topics=N
         topics = {kind: reference['sections']['topics'][kind] for kind in ('primary', 'secondary')}
     else:
         topics = analysis_topics(guidance, channel.youtube_channel_id) if uses_v2 else None
-    pool,excluded=candidate_pool(session,channel)
+    pool,excluded=candidate_pool(session,channel,drama_kind)
     existing=list(session.scalars(select(ChannelScheduleEntry).where(ChannelScheduleEntry.channel_id==channel_id)))
     dates=[start_date+timedelta(days=offset) for offset in range((end_date-start_date).days+1)]
     occupied=occupied_targets(session,channel_id,slots,set(dates),date_basis='beijing')
@@ -266,7 +273,7 @@ def create_plan(session,channel_id,start_date,end_date,daily_count,slot_topics=N
     if not targets:raise ConflictError('所选日期的档位已有排期，没有可新增的空档位')
     if not pool:raise ConflictError('没有可用候选剧：请核对最终合成、频道语言成片清单、历史排期与剧情资料')
     snapshot={'channel':{k:getattr(channel,k) for k in ('id','youtube_channel_id','original_name','default_language','timezone','default_genre')},
-        'start_date':start_date.isoformat(),'end_date':end_date.isoformat(),'daily_count':daily_count,'date_basis':'beijing',
+        'start_date':start_date.isoformat(),'end_date':end_date.isoformat(),'daily_count':daily_count,'date_basis':'beijing','drama_kind':drama_kind,
         'first_scheduled_date':min([start_date]+[r.planned_beijing_time.date() for r in existing if r.status not in {'cancelled','replaced'}]).isoformat(),
         'guidance':guidance,'slots':slots,'targets':targets,'candidates':pool,'excluded':excluded,
         'history':[{'drama_id':r.drama_id,'publish_date':r.planned_beijing_time.date().isoformat(),'status':r.status} for r in existing],
@@ -415,7 +422,7 @@ def apply_plan(session,plan_id):
     elif schedule_batch.default_uses_batch(session):
         schedule_batch.guard_confirmed_rows(session, channel, selected)
 
-    current={d['id']:d for d in candidate_pool(session,channel)[0]}
+    current={d['id']:d for d in candidate_pool(session,channel,snapshot.get('drama_kind'))[0]}
     frozen={d['id']:d for d in snapshot['candidates']}
     for entry in selected:
         if entry['drama_id'] not in current:raise ConflictError('候选剧已失效或已排入本频道，请重新规划')

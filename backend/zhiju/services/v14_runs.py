@@ -29,6 +29,8 @@ def save_settings(session: Session, payload: dict) -> V14Setting:
         data['analysis_skill_version_id'] = setting.payload.get('analysis_skill_version_id', 'builtin-xy-yt-report-v2')
     if setting is not None and 'scheduling_skill_version_id' not in payload:
         data['scheduling_skill_version_id'] = setting.payload.get('scheduling_skill_version_id', 'builtin-channel-scheduling-v1')
+    if setting is not None and 'default_schedule_drama_kind' not in payload:
+        data['default_schedule_drama_kind'] = setting.payload.get('default_schedule_drama_kind', 'ai_live_action')
     if setting is None:
         setting = V14Setting(tenant_id=session.info["tenant_id"], payload=data)
         session.add(setting)
