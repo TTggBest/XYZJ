@@ -61,6 +61,8 @@ def test_scheduling_default_and_override_select_kind_without_changing_history_fl
         if kind:body['drama_kind']=kind
         plan=client.post(path,json=body).raise_for_status().json()
         assert plan['input_snapshot']['drama_kind']==(kind or 'live_action')
+        recent=client.get(path).raise_for_status().json()
+        assert next(p for p in recent if p['id']==plan['id'])['input_snapshot']['drama_kind']==(kind or 'live_action')
         assert [d['id'] for d in plan['input_snapshot']['candidates']]==[drama_id]
         if kind:
             # Legacy pending plans have no kind field and keep their original interpretation.

@@ -29,6 +29,8 @@ def read(plan, *, summary=False):
         'dna_id','input_snapshot','result','error','created_at','updated_at')}
     if summary:
         result['input_snapshot']={k:plan.input_snapshot[k] for k in ('channel','start_date','end_date','daily_count')}
+        if 'drama_kind' in plan.input_snapshot:
+            result['input_snapshot']['drama_kind']=plan.input_snapshot['drama_kind']
         result['result']=None
     return result
 
