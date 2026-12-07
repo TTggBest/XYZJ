@@ -933,7 +933,7 @@
     root.innerHTML = `<div class="page-stack">${dramaKindTabs()}<div class="drama-kpis">${summary}</div>${section("剧库总表", "飞书增量同步 · 剧目主档、语言覆盖与频道分布", libraryContent)}</div>`;
   }
   function productionStatusOptions(current = "") {
-    return [["", "全部状态"], ["not_started", "未开始"], ["in_progress", "进行中"], ["completed", "已完成"], ["completed_or_in_progress", "已完成＋进行中"], ["failed", "失败"], ["not_producing", "不制作"]].map(([value, text]) => `<option value="${value}" ${current === value ? "selected" : ""}>${text}</option>`).join("");
+    return [["", "全部状态"], ["not_started", "未开始"], ["in_progress", "进行中"], ["completed", "已完成"], ["completed_or_in_progress", "已完成＋进行中"], ["not_producing", "不制作"]].map(([value, text]) => `<option value="${value}" ${current === value ? "selected" : ""}>${text}</option>`).join("");
   }
   function productionNodeOptions(current = "") {
     return `<option value="">全部节点</option>${DRAMA_PRODUCTION_NODES.map(([field, text]) => { const value = field.replace(/_status$/, ""); return `<option value="${value}" ${current === value ? "selected" : ""}>${text}</option>`; }).join("")}`;

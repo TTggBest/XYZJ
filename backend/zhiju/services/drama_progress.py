@@ -37,9 +37,6 @@ def calculate_progress(state: object) -> tuple[int, str, str | None]:
     if bool(_field_value(state, "is_production_excluded", False)):
         overall = "not_producing"
         current = None
-    elif "failed" in statuses:
-        overall = "failed"
-        current = NODE_DEFINITIONS[statuses.index("failed")][0]
     elif completed == len(statuses):
         overall = "completed"
         current = None
