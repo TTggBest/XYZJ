@@ -1343,7 +1343,22 @@
       const topicProtocol = slotTopics ? `data-slot-topics="true" data-reference-plan="${Boolean(selected.input_snapshot.batch)}" data-sequence-plan="${selected.input_snapshot.selection_method === "audience-sequence-v2"}"` : "";
       const playlists = Object.fromEntries((selected.input_snapshot.playlists || []).map(item => [item.id, item]));
       const candidateTitles = Object.fromEntries(selected.input_snapshot.candidates.map(item => [item.id, item.chinese_title || item.id]));
+      const manualPreview = selected.status === "ready" && rows.length ? `<details class="detail-block"><summary>人工指定剧目</summary>
+        <p>逐档选择剧目并保存待确认预览。AI 题材仅供参考。</p>
+        <form id="scheduleManualPreviewForm" class="form-grid" data-plan-id="${esc(selected.id)}" data-channel-id="${esc(channelId)}">
+          ${rows.map((row, index) => `<div class="field"><label for="manualDrama${index}">${esc(row.publish_date)} · ${esc(slotLabels[row.publish_slot_id]?.split(" · ")[0] || row.slot_type || "档位")}</label>
+            <select id="manualDrama${index}" class="select" name="manualDrama${index}" data-preview-slot="${esc(row.publish_slot_id)}" data-date="${esc(row.publish_date)}">
+              ${row.drama_id ? "" : '<option value="">保留缺口</option>'}
+              ${selected.input_snapshot.candidates.map(drama => `<option value="${esc(drama.id)}" ${drama.id === row.drama_id ? "selected" : ""}>${esc(drama.chinese_title)}</option>`).join("")}
+            </select></div>`).join("")}
+          <div class="form-actions"><button class="button button-secondary" type="submit">保存待确认预览</button></div>
+        </form></details>` : "";
       const choiceDetails = row => {
+        if (row.selection_source === "manual") {
+          const ai = scheduleTopicLabels[row.actual_theme] || (row.actual_theme === "neither" ? "其他题材" : "");
+          const playlist = playlists[row.playlist_id];
+          return `<p>人工指定${ai ? `<br>AI 题材参考 · ${esc(ai)}${row.actual_direction ? ` · ${esc(row.actual_direction)}` : ""}` : ""}${playlist ? `<br>播放列表 · ${esc(playlist.name)}` : ""}</p>`;
+        }
         if (!row.target_theme) return "";
         const target = [scheduleTopicLabels[row.target_theme], row.target_direction].filter(Boolean).join(" · ");
         const actual = row.actual_direction ? [scheduleTopicLabels[row.actual_theme] || "其他题材", row.actual_direction].join(" · ") : "未入选";
@@ -1351,7 +1366,7 @@
         const sequence = row.media_verification === "unverified" ? `<p>承接前档 · ${esc(candidateTitles[row.predecessor_drama_id] || "本次首档")}<br>相近替代 · ${esc(candidateTitles[row.alternative_drama_id] || "无其他有效强匹配候选")}<br>取舍 · ${esc(row.comparison_reason)}<br>拟包装承诺 · ${esc(row.packaging_promise)}<br>开场待查 · ${esc(row.opening_check)}<br>封面、开场、语种音频与正片 · 未核验</p>` : "";
         return `<p>目标 · ${esc(target)}<br>实际 · ${esc(actual)}${row.fallback_reason ? `<br>补位 · ${esc(row.fallback_reason)}` : ""}${playlist ? `<br>播放列表 · ${esc(playlist.name)} <span class="mono">${esc(playlist.youtube_playlist_id)}</span>` : ""}</p>${sequence}`;
       };
-      preview = `<section class="detail-block"><h3>本次规划 · ${esc(connectionDelayed ? "连接待确认" : labels[selected.status] || selected.status)}</h3>${selected.input_snapshot.drama_kind ? `<p>本次剧种 · ${esc(dramaKindLabels[selected.input_snapshot.drama_kind])}</p>` : ""}<p>资料：${guidance.mode === "periodic" ? "已生效正式分析" : "冷启动定位（未经数据验证）"} · 已按完整频道历史去重 · ${selected.input_snapshot.candidates.length} 部可用候选</p>${topicSummary}${reportTopics}${scheduleTaskProgress(selected)}<p>${esc(selected.error || (connectionDelayed ? "超过150秒未收到心跳，暂时无法确认执行状态；请先检查本机进程，确认停止后再恢复。" : selected.status === "running" ? "正在阅读剧情并编排，点击刷新可查看进度。" : ""))}</p>${rows.length ? table(["当地日期 / 档位","北京时间","剧目 / 时长","剧情依据与编排理由"], rows.map(r => `<tr><td>${esc(r.planned_local_time?.slice(0, 10) || (selected.input_snapshot.date_basis === "beijing" ? "—" : r.publish_date))}<br>${esc(slotLabels[r.publish_slot_id] || (r.slot_type === "main" ? "主档" : r.slot_type === "aux" ? "辅档" : "待补档位"))}</td><td>${esc(r.planned_beijing_time?.replace("T"," ") || (selected.input_snapshot.date_basis === "beijing" ? r.publish_date : "—"))}</td><td>${esc(r.chinese_title || "缺少合格剧目")}<br>${r.duration_seconds ? Math.round(r.duration_seconds/60)+" 分钟" : "时长未验证"}</td><td>${esc(r.reason)}<br>${esc(r.plot_evidence || "")}<br>${esc(r.pairing_reason || "")}${r.theme_basis ? `<p>分析依据 · ${esc(r.theme_basis)}</p>` : ""}${choiceDetails(r)}${(r.warnings || []).map(w => `<p>${esc(w)}</p>`).join("")}</td></tr>`), 900) : ""}<div class="form-actions"><button class="button button-secondary" data-action="schedule-plan-view" data-channel-id="${channelId}" data-id="${selected.id}">刷新进度</button>${selected.status === "ready" ? `<button class="button button-primary" data-action="schedule-plan-apply" data-channel-id="${channelId}" data-id="${selected.id}">确认并保存排期</button>` : ""}${selected.status === "queued" ? `<button class="button button-secondary" data-action="schedule-plan-wake" data-channel-id="${channelId}" data-id="${selected.id}" ${topicProtocol}>唤起执行器</button>` : ""}${["failed","cancelled","running"].includes(selected.status) ? `<button class="button button-secondary" data-action="schedule-plan-resume" data-channel-id="${channelId}" data-id="${selected.id}" ${topicProtocol}>确认停止后恢复</button>` : ""}${["queued","running","ready","failed"].includes(selected.status) ? `<button class="button button-secondary" data-action="schedule-plan-cancel" data-channel-id="${channelId}" data-id="${selected.id}">取消本次规划</button>` : ""}</div></section>`;
+      preview = `<section class="detail-block"><h3>本次规划 · ${esc(connectionDelayed ? "连接待确认" : labels[selected.status] || selected.status)}</h3>${selected.input_snapshot.drama_kind ? `<p>本次剧种 · ${esc(dramaKindLabels[selected.input_snapshot.drama_kind])}</p>` : ""}<p>资料：${guidance.mode === "periodic" ? "已生效正式分析" : "冷启动定位（未经数据验证）"} · 已按完整频道历史去重 · ${selected.input_snapshot.candidates.length} 部可用候选</p>${topicSummary}${reportTopics}${scheduleTaskProgress(selected)}<p>${esc(selected.error || (connectionDelayed ? "超过150秒未收到心跳，暂时无法确认执行状态；请先检查本机进程，确认停止后再恢复。" : selected.status === "running" ? "正在阅读剧情并编排，点击刷新可查看进度。" : ""))}</p>${rows.length ? table(["当地日期 / 档位","北京时间","剧目 / 时长","剧情依据与编排理由"], rows.map(r => `<tr><td>${esc(r.planned_local_time?.slice(0, 10) || (selected.input_snapshot.date_basis === "beijing" ? "—" : r.publish_date))}<br>${esc(slotLabels[r.publish_slot_id] || (r.slot_type === "main" ? "主档" : r.slot_type === "aux" ? "辅档" : "待补档位"))}</td><td>${esc(r.planned_beijing_time?.replace("T"," ") || (selected.input_snapshot.date_basis === "beijing" ? r.publish_date : "—"))}</td><td>${esc(r.chinese_title || "缺少合格剧目")}<br>${r.duration_seconds ? Math.round(r.duration_seconds/60)+" 分钟" : "时长未验证"}</td><td>${esc(r.reason)}<br>${esc(r.plot_evidence || "")}<br>${esc(r.pairing_reason || "")}${r.theme_basis ? `<p>分析依据 · ${esc(r.theme_basis)}</p>` : ""}${choiceDetails(r)}${(r.warnings || []).map(w => `<p>${esc(w)}</p>`).join("")}</td></tr>`), 900) : ""}${manualPreview}<div class="form-actions"><button class="button button-secondary" data-action="schedule-plan-view" data-channel-id="${channelId}" data-id="${selected.id}">刷新进度</button>${selected.status === "ready" ? `<button class="button button-primary" data-action="schedule-plan-apply" data-channel-id="${channelId}" data-id="${selected.id}">确认并保存排期</button>` : ""}${selected.status === "queued" ? `<button class="button button-secondary" data-action="schedule-plan-wake" data-channel-id="${channelId}" data-id="${selected.id}" ${topicProtocol}>唤起执行器</button>` : ""}${["failed","cancelled","running"].includes(selected.status) ? `<button class="button button-secondary" data-action="schedule-plan-resume" data-channel-id="${channelId}" data-id="${selected.id}" ${topicProtocol}>确认停止后恢复</button>` : ""}${["queued","running","ready","failed"].includes(selected.status) ? `<button class="button button-secondary" data-action="schedule-plan-cancel" data-channel-id="${channelId}" data-id="${selected.id}">取消本次规划</button>` : ""}</div></section>`;
     }
     openModal(`AI 排期 · ${channel.display_name}`, `<p>依据本频道冷启动定位或已生效分析，阅读真实剧情选剧。仅填空档位，保留已有排期；生成预览后确认保存。</p><form class="form-grid" id="schedulePlanForm" data-channel-id="${channelId}"><div class="field"><label>本次排期剧种</label><select class="select" name="drama_kind" required>${dramaKindOptions(kind)}</select><span class="field-help">本次选择不改变设置中的默认剧种。</span></div><div class="field"><label>开始日期（北京时间）</label><input class="input" name="start_date" type="date" value="${state.date}" required></div><div class="field"><label>结束日期（北京时间，最多31天）</label><input class="input" name="end_date" type="date" value="${end.toISOString().slice(0,10)}" required></div><div class="field"><label for="schedulePlanDailyCount">每日更新数量</label><select class="select" id="schedulePlanDailyCount" name="daily_count" required>${countOptions}</select></div><p class="field-help field-wide">逐档选择频道的主题材或辅题材。AI 按已生效频道资料选剧，预览会说明入选理由、补位或缺口。</p><div id="schedulePlanTopics" class="form-grid field-wide">${scheduleTopicFields(dailyCount)}</div><div class="form-actions"><button class="button button-primary" type="submit">生成排期预览</button></div></form>${preview}<h3>最近规划</h3>${history || "暂无规划"}`);
   }
@@ -3971,6 +3986,26 @@
         data.change_summary = data.change_summary.trim() || null; data.created_by = data.created_by.trim() || null;
         await api(versionId ? `/skills/${skillId}/versions/${versionId}` : `/skills/${skillId}/versions`, { method: versionId ? "PUT" : "POST", body: JSON.stringify(data) });
         notify(versionId ? "Skill 草稿已更新" : "Skill 版本草稿已创建"); closeModal(); await skillDetail(skillId);
+      }
+      if (form.id === "scheduleManualPreviewForm") {
+        const submit = form.querySelector('[type="submit"]');
+        if (submit.disabled) return;
+        submit.disabled = true;
+        try {
+          const rows = Array.from(form.querySelectorAll("[data-preview-slot]"), select => ({
+            publish_date: select.dataset.date,
+            publish_slot_id: select.dataset.previewSlot,
+            drama_id: select.value || null,
+          }));
+          await api(`/schedule-plans/${form.dataset.planId}/manual-preview`, {
+            method: "PUT", body: JSON.stringify(rows), expectedRevision,
+          });
+          if (auth.isCurrent(expectedRevision)) {
+            notify("人工选片已保存到待确认预览");
+            await openSchedulePlanning(form.dataset.channelId, form.dataset.planId);
+          }
+        } finally { if (submit.isConnected) submit.disabled = false; }
+        return;
       }
       if (form.id === "schedulePlanForm") {
         const revision=auth.capture(), channelId=form.dataset.channelId;

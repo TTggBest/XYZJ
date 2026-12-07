@@ -1,6 +1,8 @@
 """V2 can be selected and called through the existing system API, without v1 migration."""
 from copy import deepcopy
 
+import pytest
+
 from test_v14_api import client
 from test_v14_runs import store
 from test_schedule_planning_api import seed
@@ -13,7 +15,8 @@ from zhiju.v14_executor.schedule_planning import generate
 from types import SimpleNamespace
 
 
-def test_v2_http_select_preview_confirm_preserves_legacy_and_allows_cross_channel_reuse(client, store, monkeypatch, tmp_path):
+@pytest.mark.parametrize("manual", [False, True])
+def test_v2_http_select_preview_confirm_preserves_legacy_and_allows_cross_channel_reuse(client, store, monkeypatch, tmp_path, manual):
     seed(store, 2)
     with TenantSession(store, info={'tenant_id': 'tenant-a'}) as s:
         old = skill_catalog.scheduling_snapshot(s)
@@ -74,11 +77,24 @@ def test_v2_http_select_preview_confirm_preserves_legacy_and_allows_cross_channe
         'claim_id': claim['claim_id'], 'result': result}).raise_for_status().json()
     assert ready['status'] == 'ready'
     assert client.get('/api/v3/schedules').json() == []
+    if manual:
+        original = ready['result']['rows']
+        picks = [{'publish_date': row['publish_date'], 'publish_slot_id': row['publish_slot_id'],
+                  'drama_id': other['drama_id']} for row, other in zip(original, reversed(original), strict=True)]
+        preview = client.put(f"/api/v3/schedule-plans/{plan['id']}/manual-preview", json=picks).raise_for_status().json()
+        assert preview['status'] == 'ready'
+        assert [row['drama_id'] for row in preview['result']['rows']] == [row['drama_id'] for row in picks]
+        assert all(row['selection_source'] == 'manual' for row in preview['result']['rows'])
+        assert preview['result']['planning_review'] == ready['result']['planning_review']
+        assert client.get('/api/v3/schedules').json() == []
     saved = client.post(f"/api/v3/schedule-plans/{plan['id']}/apply").raise_for_status().json()
     assert saved['status'] == 'applied'
     assert len(client.get('/api/v3/schedules').json()) == 2
     reread = client.get(f"/api/v3/schedule-plans/{plan['id']}").raise_for_status().json()
-    assert reread['result']['rows'][1]['predecessor_drama_id'] == 'drama-a'
+    if manual:
+        assert [row['drama_id'] for row in reread['result']['rows']] == [row['drama_id'] for row in picks]
+    else:
+        assert reread['result']['rows'][1]['predecessor_drama_id'] == 'drama-a'
     assert reread['result']['planning_review']['next_actions']
     client.post(base + '/default', json={'version_id': old['id']}).raise_for_status()
     with TenantSession(store, info={'tenant_id': 'tenant-a'}) as s:

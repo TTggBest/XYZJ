@@ -475,3 +475,34 @@ def test_live_drama_portuguese_inventory_matches_brazilian_channel(data, finishe
 
     assert [candidate["id"] for candidate in pool] == ([drama.id] if eligible else [])
     assert excluded["language_unfinished"] == (0 if eligible else 1)
+
+
+def test_manual_preview_preserves_ai_result_and_waits_for_confirmation(data):
+    from zhiju.models import ChannelScheduleEntry
+    from zhiju.services import schedule_planning as service
+
+    session, _, ai_drama, slot, _ = data
+    plan = ready(data)
+    manual = Drama(drama_number=2, drama_code="D2", chinese_title="人工选片",
+                   normalized_title="人工选片", content_summary="她主动退婚。")
+    session.add(manual)
+    session.flush()
+    session.add(DramaProductionState(drama_id=manual.id, production_completion_status="completed",
+                                     finished_languages=["en"], total_duration_seconds=7200))
+    snapshot = dict(plan.input_snapshot)
+    snapshot["candidates"] = service.candidate_pool(session, data[1])[0]
+    plan.input_snapshot = snapshot
+    session.commit()
+
+    service.set_manual_preview(session, plan.id, [
+        {"publish_date": "2026-11-03", "publish_slot_id": slot.id, "drama_id": manual.id},
+    ])
+
+    assert plan.status == "ready"
+    assert plan.result["rows"][0]["drama_id"] == ai_drama.id
+    row, = service.read(plan)["result"]["rows"]
+    assert row["drama_id"] == manual.id and row["selection_source"] == "manual"
+    assert not session.scalars(select(ChannelScheduleEntry)).all()
+    service.apply_plan(session, plan.id)
+    assert [entry.drama_id for entry in session.scalars(select(ChannelScheduleEntry))] == [manual.id]
+    assert service.read(plan)["result"]["rows"][0]["drama_id"] == manual.id

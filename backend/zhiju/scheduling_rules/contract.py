@@ -27,7 +27,7 @@ def slot_local_datetime(day, slot, date_basis):
     return local
 
 
-def validate_result(snapshot,result):
+def validate_result(snapshot,result, *, manual=False):
     if not isinstance(result,dict) or not isinstance(result.get('rows'),list):raise ValueError('排期输出缺少 rows')
     targets={(r['publish_date'],r['publish_slot_id']) for r in snapshot['targets']}
     candidates={d['id']:d for d in snapshot['candidates']}
@@ -55,11 +55,13 @@ def validate_result(snapshot,result):
             rows.append(gap)
             continue
         if drama_id not in candidates or drama_id in used:raise ValueError('选剧不在候选池或同频道重复')
-        if not reference and key[1] in slot_topics and row.get('drama_theme') != slot_topics[key[1]]:
+        if not manual and not reference and key[1] in slot_topics and row.get('drama_theme') != slot_topics[key[1]]:
             raise ValueError('所选剧目题材与档位要求不符，请改选匹配的候选剧或标记缺口')
-        if not reference and analysis_topics is not None and row.get('theme_basis') not in analysis_topics[slot_topics[key[1]]]:
+        if not manual and not reference and analysis_topics is not None and row.get('theme_basis') not in analysis_topics[slot_topics[key[1]]]:
             raise ValueError('所选剧目须引用该档题材在生效分析中的具体方向')
-        if reference:
+        if reference and row.get('playlist_id') not in playlists:
+            raise ValueError('排期须选择当前频道的可用播放列表')
+        if reference and not manual:
             target = slot_topics[key[1]]
             level = row.get('match_level')
             actual = row.get('actual_theme')
@@ -79,11 +81,9 @@ def validate_result(snapshot,result):
                     raise ValueError('强匹配须以实际主线支持目标方向')
             elif level != 'fallback' or row.get('deviates_from_target') is not True or not str(row.get('fallback_reason') or '').strip():
                 raise ValueError('补位须标记偏离并说明原因')
-            if row.get('playlist_id') not in playlists:
-                raise ValueError('排期须选择当前频道的可用播放列表')
         used.add(drama_id);drama=candidates[drama_id];slot=slots[key[1]]
         evidence=str(row.get('plot_evidence') or '').strip()
-        if len(evidence)<4 or not any(evidence in (drama.get(k) or '') for k in PLOT_FIELDS):
+        if not manual and (len(evidence)<4 or not any(evidence in (drama.get(k) or '') for k in PLOT_FIELDS)):
             raise ValueError('选剧须引用真实剧情原文，不能仅凭剧名或编造剧情')
         if not str(row.get('pairing_reason') or '').strip():raise ValueError('缺少同日搭配或编排理由')
         duration=drama['duration_seconds']
@@ -112,7 +112,7 @@ def validate_result(snapshot,result):
         return row['publish_date'], slot['local_time']
 
     saved = {'rows': sorted(rows, key=order), 'schedule_ids': []}
-    if snapshot.get('selection_method') == 'audience-continuity-v1':
+    if not manual and snapshot.get('selection_method') == 'audience-continuity-v1':
         review = result.get('planning_review')
         if not isinstance(review, dict) or not isinstance(review.get('viewer_promises'), dict):
             raise ValueError('修订4缺少细分观众承诺与候选对比复盘')

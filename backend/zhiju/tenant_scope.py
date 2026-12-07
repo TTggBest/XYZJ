@@ -67,6 +67,7 @@ TENANT_ROUTES: frozenset[RouteKey] = frozenset({
     ('POST','/api/v3/v14/runs/{run_id}/connection-check'),
     ('POST','/api/v3/schedule-plans/{plan_id}/heartbeat'),
     ('PUT','/api/v3/schedule-plans/{plan_id}/result'),
+    ('PUT','/api/v3/schedule-plans/{plan_id}/manual-preview'),
     ('POST','/api/v3/schedule-plans/{plan_id}/apply'),
     ('POST','/api/v3/schedule-plans/{plan_id}/cancel'),
     ('POST','/api/v3/schedule-plans/{plan_id}/resume'),

@@ -92,6 +92,18 @@ def evidence(plan_id:str,body:Execution,s:Session=Depends(get_tenant_db),p=Depen
     return call(service.freeze_evidence,s,plan_id,body.claim_id)
 
 
+class ManualPreviewSlot(BaseModel):
+    publish_date: date
+    publish_slot_id: str = Field(min_length=1)
+    drama_id: str | None
+    playlist_id: str | None = None
+
+
+@router.put('/schedule-plans/{plan_id}/manual-preview')
+def manual_preview(plan_id: str, body: list[ManualPreviewSlot], s: Session = Depends(get_tenant_db), p=Depends(operator)):
+    return service.read(call(service.set_manual_preview, s, plan_id, [row.model_dump(mode='json') for row in body]))
+
+
 @router.post('/schedule-plans/{plan_id}/apply')
 def apply(plan_id:str,s:Session=Depends(get_tenant_db),p=Depends(operator)):
     return service.read(call(service.apply_plan,s,plan_id))

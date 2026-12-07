@@ -32,6 +32,8 @@ def read(plan, *, summary=False):
         if 'drama_kind' in plan.input_snapshot:
             result['input_snapshot']['drama_kind']=plan.input_snapshot['drama_kind']
         result['result']=None
+    elif result['result'] and result['result'].get('manual_rows'):
+        result['result'] = {**result['result'], 'rows': result['result']['manual_rows']}
     return result
 
 
@@ -394,6 +396,77 @@ def resume_plan(session,plan_id,stopped_confirmed):
     row.claim_id=None;row.status='queued';row.error=None;row.progress=None;row.heartbeat_at=None;session.commit();return row
 
 
+def validate_manual_preview(plan, selections):
+    from zhiju.scheduling_rules.contract import validate_result as validate_rows
+
+    snapshot = plan.input_snapshot
+    original = plan.result
+    review = original.get('planning_review') or {}
+    assessments = {item['drama_id']: item for item in review.get('assessments', [])}
+    ai_rows = {(item['publish_date'], item['publish_slot_id']): item for item in original['rows']}
+    rows = []
+    for selection in selections:
+        key = (selection['publish_date'], selection['publish_slot_id'])
+        if key not in ai_rows:
+            raise ConflictError('只能修改本次预览中的档位')
+        if not selection['drama_id']:
+            unchanged = ai_rows[key]
+            if unchanged['drama_id']:
+                raise ConflictError('已有剧目的档位请选择一部剧')
+            rows.append(unchanged)
+            continue
+        assessment = assessments.get(selection['drama_id'], {})
+        rows.append({
+            **selection,
+            'selection_source': 'manual',
+            'reason': '人工指定剧目',
+            'pairing_reason': '按人工确认的预览顺序编排',
+            'plot_evidence': assessment.get('plot_evidence', ''),
+            'actual_theme': assessment.get('actual_theme'),
+            'actual_direction': assessment.get('actual_direction'),
+            'playlist_id': (selection.get('playlist_id') or assessment.get('playlist_id')
+                            or ai_rows[key].get('playlist_id')),
+        })
+    try:
+        return validate_rows(snapshot, {'rows': rows}, manual=True)['rows']
+    except ValueError as exc:
+        raise ConflictError(str(exc)) from exc
+
+
+def set_manual_preview(session, plan_id, selections):
+    schedule_batch.lock_confirmations(session)
+    plan = get_plan(session, plan_id, True)
+    if plan.status != 'ready':
+        raise ConflictError('只能修改待确认的排期预览')
+    snapshot = plan.input_snapshot
+    channel = operations._active_channel(session, plan.channel_id, lock=True)
+    rows = validate_manual_preview(plan, selections)
+    selected = [row for row in rows if row['drama_id']]
+    check_preview_availability(session, channel, snapshot, selected)
+    if snapshot.get('batch'):
+        available = {item['id'] for item in available_playlists(session, channel.id)}
+        if any(row['playlist_id'] not in available for row in selected):
+            raise ConflictError('预览指定的播放列表已失效')
+    plan.result = {**plan.result, 'manual_rows': rows}
+    _audit(session, 'schedule_plan.manual_preview_saved', 'channel_schedule_plan', plan.id)
+    session.commit()
+    return plan
+
+
+def check_preview_availability(session, channel, snapshot, selected):
+    current = {item['id']: item for item in candidate_pool(session, channel, snapshot.get('drama_kind'))[0]}
+    frozen = {item['id']: item for item in snapshot['candidates']}
+    for entry in selected:
+        if entry['drama_id'] not in current:
+            raise ConflictError('候选剧已失效或已排入本频道，请重新规划')
+        if current[entry['drama_id']] != frozen[entry['drama_id']]:
+            raise ConflictError('候选剧资料已变化，请重新规划')
+    existing = occupied_targets(session, channel.id, snapshot['slots'],
+        {date.fromisoformat(entry['publish_date']) for entry in selected}, date_basis=snapshot.get('date_basis'))
+    if any((entry['publish_date'], entry['publish_slot_id']) in existing for entry in selected):
+        raise ConflictError('预览后的档位已被占用，请重新规划；未保存任何新排期')
+
+
 def apply_plan(session,plan_id):
     schedule_batch.lock_confirmations(session)
     row=get_plan(session,plan_id,True)
@@ -406,8 +479,10 @@ def apply_plan(session,plan_id):
         raise ConflictError('频道语言已变化，请重新规划')
     if cadence_slots(session,channel.id,snapshot['daily_count'])!=snapshot['slots']:
         raise ConflictError('频道档位已变化，请重新规划')
-    result=validate_result(row,row.result)
-    selected=[r for r in result['rows'] if r['drama_id']]
+    manual = row.result.get('manual_rows')
+    result = row.result if manual else validate_result(row, row.result)
+    rows = validate_manual_preview(row, manual) if manual else result['rows']
+    selected = [entry for entry in rows if entry['drama_id']]
     if not selected:raise ConflictError('所有档位均缺少合格剧目，没有可保存的排期')
     if batch:
         current_batch = schedule_batch.identity(language_code(language_aliases(session), channel.default_language),
@@ -427,15 +502,7 @@ def apply_plan(session,plan_id):
     elif schedule_batch.default_uses_batch(session):
         schedule_batch.guard_confirmed_rows(session, channel, selected)
 
-    current={d['id']:d for d in candidate_pool(session,channel,snapshot.get('drama_kind'))[0]}
-    frozen={d['id']:d for d in snapshot['candidates']}
-    for entry in selected:
-        if entry['drama_id'] not in current:raise ConflictError('候选剧已失效或已排入本频道，请重新规划')
-        if current[entry['drama_id']]!=frozen[entry['drama_id']]:raise ConflictError('候选剧资料已变化，请重新规划')
-    existing=occupied_targets(session,channel.id,snapshot['slots'],
-        {date.fromisoformat(r['publish_date']) for r in selected},date_basis=snapshot.get('date_basis'))
-    if any((r['publish_date'],r['publish_slot_id']) in existing for r in selected):
-        raise ConflictError('预览后的档位已被占用，请重新规划；未保存任何新排期')
+    check_preview_availability(session, channel, snapshot, selected)
     guidance=snapshot['guidance'];dna_id=guidance['dna_id']
     try:
         if not dna_id or guidance.get('source')=='legacy_reference':
@@ -461,7 +528,7 @@ def apply_plan(session,plan_id):
             session.add(ScheduleCandidate(schedule_id=schedule.id,drama_id=schedule.drama_id,candidate_type='primary',rank_number=1,
                 reason=entry['reason']+'\n剧情依据：'+entry['plot_evidence']+'\n编排理由：'+entry['pairing_reason'],status='selected'))
             session.add(ScheduleChangeHistory(schedule_id=schedule.id,new_drama_id=schedule.drama_id,
-                new_planned_utc_time=schedule.planned_utc_time,new_status='planned',reason=f'确认AI排期预览 {row.id}',
+                new_planned_utc_time=schedule.planned_utc_time,new_status='planned',reason=f'确认{"人工指定" if manual else "AI"}排期预览 {row.id}',
                 actor_type='system',changed_at=datetime.now(timezone.utc)))
         from zhiju.services.community_requirements import initialize_schedule_community
         # Count after every selected row is flushed so the same day is complete.
