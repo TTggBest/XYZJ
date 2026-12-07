@@ -456,3 +456,22 @@ def test_executor_uses_plot_assessment_for_explicit_slot_topic(data, tmp_path, t
         assert model.calls == 3
         assert row['drama_id'] is None
         assert row['reason'] == '缺少辅题材'
+
+
+@pytest.mark.parametrize(
+    ("finished_language", "eligible"),
+    [("pt", True), ("pt-BR", True), ("en", False)],
+)
+def test_live_drama_portuguese_inventory_matches_brazilian_channel(data, finished_language, eligible):
+    from zhiju.services.schedule_planning import candidate_pool
+
+    session, channel, drama, _, state = data
+    channel.default_language = "pt-BR"
+    drama.drama_kind = "live_action"
+    state.finished_languages = [finished_language]
+    session.commit()
+
+    pool, excluded = candidate_pool(session, channel, "live_action")
+
+    assert [candidate["id"] for candidate in pool] == ([drama.id] if eligible else [])
+    assert excluded["language_unfinished"] == (0 if eligible else 1)

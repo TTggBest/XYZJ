@@ -107,7 +107,10 @@ def candidate_pool(session,channel,drama_kind=None):
         if drama['id'] in used:excluded['history']+=1;continue
         state=states[drama['id']]
         if state.finished_languages is None:excluded['language_unknown']+=1;continue
-        if language not in {language_code(aliases,v) for v in state.finished_languages}:
+        finished = {language_code(aliases, value) for value in state.finished_languages}
+        if drama['drama_kind'] == 'live_action' and 'pt' in finished:
+            finished.add('pt-br')
+        if language not in finished:
             excluded['language_unfinished']+=1;continue
         if not any(str(drama.get(k) or '').strip() for k in PLOT_FIELDS):excluded['plot_missing']+=1;continue
         duration=state.total_duration_seconds
