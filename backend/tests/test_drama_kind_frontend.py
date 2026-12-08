@@ -22,12 +22,14 @@ for(let i=0;i<4;i++)await page.tick();
 async function nav(view){await page.document.emit('click',{target:{closest:s=>s==='[data-view]'?{dataset:{view}}:null}});}
 async function click(action,kind){await page.document.emit('click',{target:{closest:s=>s==='[data-action]'?{dataset:{action,kind},closest:()=>null}:null}});}
 await nav('dramas');
-assert.match(page.nodes.get('viewRoot').innerHTML,/原AI剧目/);
-assert.match(page.nodes.get('viewRoot').innerHTML,/role="tablist"/);
-await click('drama-kind-tab','live_action');
 assert.match(requests.filter(([p])=>p.startsWith('/api/v3/dramas/library')).at(-1)[0],/drama_kind=live_action/);
 assert.match(page.nodes.get('viewRoot').innerHTML,/新真人剧目/);
 assert.doesNotMatch(page.nodes.get('viewRoot').innerHTML,/原AI剧目/);
+assert.match(page.nodes.get('viewRoot').innerHTML,/role="tablist"/);
+await click('drama-kind-tab','ai_live_action');
+assert.match(requests.filter(([p])=>p.startsWith('/api/v3/dramas/library')).at(-1)[0],/drama_kind=ai_live_action/);
+assert.match(page.nodes.get('viewRoot').innerHTML,/原AI剧目/);
+await click('drama-kind-tab','live_action');
 await click('add-drama');
 assert.match(page.nodes.get('modalBody').innerHTML,/name="drama_kind"/);
 assert.match(page.nodes.get('modalBody').innerHTML,/value="live_action" selected/);
