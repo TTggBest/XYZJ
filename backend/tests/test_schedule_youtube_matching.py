@@ -286,13 +286,13 @@ def test_bengali_filename_matches_and_auto_binds_processed_upload(fixture):
 
 
 @pytest.mark.parametrize('changes',[{'upload_status':'uploaded'},{'region_restriction':{'blocked':['BD']}}])
-def test_unusable_upload_is_still_reported_as_uploaded_without_binding(fixture,changes):
+def test_unbound_upload_is_visible_and_only_processed_upload_is_selectable(fixture,changes):
     session,schedule,_=fixture
     add_video(session,schedule,**changes)
     review=schedule_video_reviews(session,[schedule],now=NOW)[schedule.id]
     assert review['videos'][0]['video_id']=='candidate01'
     assert review['empty_label']=='已上传 · 待绑定排期'
-    assert review['videos'][0]['selectable'] is False
+    assert review['videos'][0]['selectable'] == ('region_restriction' in changes)
     assert schedule.source_video_id is None
 
 

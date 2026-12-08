@@ -188,3 +188,38 @@ for(let i=0;i<rows.length;i++){
 }
 assert.match(html,/视频处理中/);assert.match(html,/视频处理异常/);
 """)
+
+
+def test_workorder_shows_unbound_upload_with_schedule_warning():
+    run_node(r"""
+const {start}=require(process.argv[1]+'/backend/tests/frontend_dom_harness.js');
+const warning={code:'youtube_blocked',message:'YouTube 已屏蔽',severity:'error'};
+const review={sync_complete:true,selected:null,warnings:[warning],channel_language:'pt',
+ channel_timezone:'America/Sao_Paulo',videos:[{video_id:'xwX97Z3vBRw',state:'private',
+   title:'此情唯你可消',language:'pt',language_check:'match',selectable:true,warnings:[warning]}]};
+const page=start(process.argv[1],auth,async(path)=>{
+ if(path==='/api/v3/auth/me')return new Response(JSON.stringify(principal));
+ if(path==='/api/health')return new Response('{"ok":true,"database":{"ok":true}}');
+ if(path==='/api/v3/realtime/config')return new Response('{"enabled":false,"device_role":"worker"}');
+ if(path==='/api/v3/workflow-versions')return new Response('{"versions":[],"default_id":"builtin-v14"}');
+ if(path.startsWith('/api/v3/tasks/overview'))return new Response(JSON.stringify([{
+   task_id:'task1',schedule_id:'schedule1',chinese_title:'此情唯你可消',
+   task_status:'pending_dispatch',video_sync:review,nodes:[]}]));
+ if(path==='/api/v3/schedules/schedule1/youtube-review')return new Response(JSON.stringify(review));
+ return new Response('[]');
+});
+for(let i=0;i<4;i++)await page.tick();
+async function click(action,id){
+ const button={dataset:{action,id},closest:()=>null};
+ await page.document.emit('click',{target:{closest:s=>s==='[data-action]'?button:null}});
+}
+await click('go-workorders');
+const html=page.nodes.get('viewRoot').innerHTML;
+assert.match(html,/watch\?v=xwX97Z3vBRw/);
+assert.match(html,/未绑定本次排期/);
+assert.match(html,/video-warning is-red[^>]*data-id="schedule1"/);
+assert.match(html,/data-action="edit-task-video" data-id="task1"/);
+await click('schedule-video-review','schedule1');
+assert.match(page.nodes.get('modalBody').innerHTML,/YouTube 已屏蔽/);
+assert.match(page.nodes.get('modalBody').innerHTML,/data-action="select-schedule-youtube"/);
+""")

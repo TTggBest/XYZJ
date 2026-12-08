@@ -1062,7 +1062,7 @@
   }
   function sourceVideoCell(item, entityType) {
     const targetId = entityType === "task" ? item.task_id : item.schedule_id;
-    const review = entityType === "schedule" ? item.video_sync : null;
+    const review = item.video_sync;
     const uploads = review?.sync_complete ? (review.videos || []).filter(v => !["unavailable", "deleted"].includes(v.state)) : [];
     const link = item.source_video_url
       ? `<a class="schedule-video-id mono" href="${esc(item.source_video_url)}" target="_blank" rel="noreferrer">${esc(item.source_video_id || "打开链接")}</a>`
@@ -1070,9 +1070,9 @@
       : `<span class="schedule-video-id ${item.source_video_id ? "mono" : "is-empty"}">${esc(item.source_video_id || review?.empty_label || "待补充")}</span>`;
     const warnings = review?.warnings || [];
     const languageError = warnings.some(w => ["language_error", "identity_conflict"].includes(w.code));
-    const warning = warnings.length ? `<button class="video-warning ${videoWarningClass(warnings)}" data-action="schedule-video-review" data-id="${targetId}" aria-label="查看视频同步警告" title="${esc([...new Set(warnings.map(w => w.message))].join('；'))}">${icon("circle-alert")}</button>` : "";
+    const warning = warnings.length ? `<button class="video-warning ${videoWarningClass(warnings)}" data-action="schedule-video-review" data-id="${item.schedule_id}" aria-label="查看视频同步警告" title="${esc([...new Set(warnings.map(w => w.message))].join('；'))}">${icon("circle-alert")}</button>` : "";
     const status = languageError ? "语言或剧目错误，请检查" : review?.selected ? videoStateLabel(review.selected.state) : "";
-    const details = review ? `<div class="schedule-video-meta">${status ? `<span class="schedule-video-status ${languageError ? "video-error" : ""}">${esc(status)}${review.selected?.scheduled_at ? ` · ${videoTime(review.selected.scheduled_at, "Asia/Shanghai")}` : ""}</span>` : ""}<button class="video-review-link" data-action="schedule-video-review" data-id="${targetId}">查看视频</button></div>` : "";
+    const details = review ? `<div class="schedule-video-meta">${status ? `<span class="schedule-video-status ${languageError ? "video-error" : ""}">${esc(status)}${review.selected?.scheduled_at ? ` · ${videoTime(review.selected.scheduled_at, "Asia/Shanghai")}` : ""}</span>` : ""}<button class="video-review-link" data-action="schedule-video-review" data-id="${item.schedule_id}">查看视频</button></div>` : "";
     return `<div class="schedule-video-cell"><div class="schedule-video-main">${link}${warning}<button class="video-cell-action" data-action="edit-${entityType}-video" data-id="${targetId}" aria-label="编辑视频信息" title="编辑视频信息">${icon("pencil")}<span>编辑</span></button></div>${details}</div>`;
   }
 
@@ -1114,7 +1114,7 @@
     const issues = [...new Set((review.warnings || []).map(w => w.message))];
     const issueSummary = issues.length ? `<div class="video-review-issues ${videoWarningClass(review.warnings)}" role="alert">${issues.map(message => `<p>${esc(message)}</p>`).join("")}</div>` : '<p class="field-help">未发现冲突</p>';
     function cards(videos) {
-      return videos.map(v => `<article class="video-candidate ${v.language_check === "mismatch" || v.language_check === "conflict" ? "has-error" : ""}"><div class="video-candidate-heading">${v.thumbnail_url ? `<img src="${esc(v.thumbnail_url)}" alt="视频缩略图" loading="lazy">` : ""}<div><strong>${esc(v.title)}</strong><div class="video-file-name">原文件：${esc(v.file_name || "无法读取")}</div><div><a href="${esc(v.url || `https://www.youtube.com/watch?v=${v.video_id}`)}" target="_blank" rel="noreferrer">${esc(v.video_id)}</a> ${v.selected ? '<span class="tag is-green">当前绑定</span>' : ""}</div></div></div><div class="video-candidate-meta">${esc(videoStateLabel(v.state))} · 文件名语言：${esc(v.language || "未知")}（非音轨验证）<br>上传记录时间：${videoTime(v.uploaded_at, "Asia/Shanghai")}（北京）${v.scheduled_at ? `<br>YouTube 定时：${videoTime(v.scheduled_at, "Asia/Shanghai")}（北京）／${videoTime(v.scheduled_at, review.channel_timezone)}（频道当地）` : ""}${v.published_at ? `<br>公开时间：${videoTime(v.published_at, "Asia/Shanghai")}（北京）` : ""}</div>${(v.warnings || []).map(w => `<p class="video-error">${esc(w.message)}</p>`).join("")}${v.selectable ? `<button class="button button-primary button-small" data-action="select-schedule-youtube" data-id="${scheduleId}" data-video-id="${esc(v.video_id)}">${v.selected ? "确认保留此视频" : "确认使用此视频"}</button>` : '<span class="field-help">不可作为新的自动绑定候选</span>'}</article>`).join("") || '<p class="field-help">没有相关视频</p>';
+      return videos.map(v => `<article class="video-candidate ${v.language_check === "mismatch" || v.language_check === "conflict" ? "has-error" : ""}"><div class="video-candidate-heading">${v.thumbnail_url ? `<img src="${esc(v.thumbnail_url)}" alt="视频缩略图" loading="lazy">` : ""}<div><strong>${esc(v.title)}</strong><div class="video-file-name">原文件：${esc(v.file_name || "无法读取")}</div><div><a href="${esc(v.url || `https://www.youtube.com/watch?v=${v.video_id}`)}" target="_blank" rel="noreferrer">${esc(v.video_id)}</a> ${v.selected ? '<span class="tag is-green">当前绑定</span>' : ""}</div></div></div><div class="video-candidate-meta">${esc(videoStateLabel(v.state))} · 文件名语言：${esc(v.language || "未知")}（非音轨验证）<br>上传记录时间：${videoTime(v.uploaded_at, "Asia/Shanghai")}（北京）${v.scheduled_at ? `<br>YouTube 定时：${videoTime(v.scheduled_at, "Asia/Shanghai")}（北京）／${videoTime(v.scheduled_at, review.channel_timezone)}（频道当地）` : ""}${v.published_at ? `<br>公开时间：${videoTime(v.published_at, "Asia/Shanghai")}（北京）` : ""}</div>${(v.warnings || []).map(w => `<p class="video-error">${esc(w.message)}</p>`).join("")}${v.selectable ? `<button class="button button-primary button-small" data-action="select-schedule-youtube" data-id="${scheduleId}" data-video-id="${esc(v.video_id)}">${v.selected ? "确认保留此视频" : "确认使用此视频"}</button>` : '<span class="field-help">当前不可绑定</span>'}</article>`).join("") || '<p class="field-help">没有相关视频</p>';
     }
     const history = review.videos.filter(v => v.state === "public" || v.previously_public);
     const pending = review.videos.filter(v => v.state !== "public" && !v.previously_public);
@@ -3577,7 +3577,7 @@
         try {
           await api(`/schedules/${id}/youtube-selection`, { method: "POST", body: JSON.stringify({ video_id: button.dataset.videoId, confirm_unknown_language: confirmUnknown }) });
           closeModal();
-          await loadView("schedules", { preservePosition: true });
+          await loadView(state.view, { preservePosition: true });
           notify("已保存本次视频选择，后续同步不会自动替换");
         } finally { button.disabled = false; }
       }

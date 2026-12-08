@@ -70,6 +70,7 @@ class TaskOverview(BaseModel):
     batch_number: str | None
     source_video_id: str | None
     source_video_url: str | None
+    video_sync: dict | None = None
     task_status: str
     dispatched_at: datetime | None
     completed_at: datetime | None

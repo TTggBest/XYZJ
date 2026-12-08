@@ -4,7 +4,7 @@ import pytest
 
 from test_schedule_youtube_matching import NOW, fixture
 from zhiju.models import AccountChannelAuthorization, Channel, Drama, GoogleAccount, OAuthGrant, YoutubeVideo
-from zhiju.services.schedule_youtube import reconcile_channel_schedules, schedule_video_reviews
+from zhiju.services.schedule_youtube import reconcile_channel_schedules, schedule_video_reviews, select_schedule_video
 from zhiju.services.youtube_channel_sync import sync_authorized_channel_videos
 
 
@@ -51,8 +51,8 @@ def test_blocked_upload_is_red_and_unblocking_clears_it(sync_review, restriction
     blocked = sync([resource("blocked001", restriction)], 1)
     assert blocked["warning_level"] == "error"
     assert "youtube_blocked" in [w["code"] for w in blocked["warnings"]]
-    assert blocked["videos"][0]["selectable"] is False
-    assert schedule.source_video_id is None
+    assert blocked["videos"][0]["selectable"] is True
+    assert schedule.source_video_id == "blocked001"
     cleared = sync([resource("blocked001")], 2)
     assert cleared["warnings"] == []
     assert cleared["warning_level"] is None
@@ -108,3 +108,13 @@ def test_resync_does_not_clear_an_independent_operator_ban(sync_review):
     assert "youtube_blocked" not in [w["code"] for w in review["warnings"]]
     assert "blocked" in [w["code"] for w in review["warnings"]]
     assert review["videos"][0]["selectable"] is False
+
+
+def test_youtube_restriction_warns_without_preventing_manual_binding(sync_review):
+    session, schedule, sync, resource = sync_review
+    sync([resource("blocked001", {"blocked": ["US"]}), resource("duplicate01")], 1)
+    assert schedule.source_video_id == "duplicate01"
+    selected = select_schedule_video(session, schedule.id, "blocked001")
+    assert selected["selected"]["video_id"] == "blocked001"
+    assert selected["selected"]["youtube_blocked"]
+    assert schedule.source_video_overridden

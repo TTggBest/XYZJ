@@ -120,7 +120,7 @@ def test_sync_api_recomputes_red_yellow_and_cleared_warnings(api_context, monkey
 
     blocked = sync()
     assert blocked["warning_level"] == "error"
-    assert next(v for v in blocked["videos"] if v["video_id"] == "duplicate01")["selectable"] is False
+    assert next(v for v in blocked["videos"] if v["video_id"] == "duplicate01")["selectable"] is True
     failed = True
     assert client.post(f"/api/v3/channels/{schedule.channel_id}/youtube-videos/sync").status_code == 409
     uncertain = client.get(f"/api/v3/schedules/{schedule.id}/youtube-review").json()

@@ -492,6 +492,13 @@ def list_task_overview(
         select(V14Run.work_order_id, V14Run.id, V14Run.host_id, V14Run.status, V14Run.heartbeat_at, V14Run.error)
         .where(V14Run.tenant_id == session.info["tenant_id"], V14Run.work_order_id.in_(work_order_ids))
     )} if work_order_ids else {}
+    from zhiju.services.schedule_youtube import schedule_video_reviews
+
+    reviews = schedule_video_reviews(session, [
+        schedule for task, _, _, _, schedule, _, _, _, _ in rows
+        if schedule is not None and task.drama_id == schedule.drama_id
+        and task.channel_id == schedule.channel_id and task.source_video_id == schedule.source_video_id
+    ])
     result = []
     for task, channel, drama, slot, schedule, playlist, work_order, package, batch in rows:
         execution = executions.get(work_order.id) if work_order else None
@@ -533,6 +540,7 @@ def list_task_overview(
                 "batch_number": batch.batch_number if batch else None,
                 "source_video_id": task.source_video_id,
                 "source_video_url": task.source_video_url,
+                "video_sync": reviews.get(task.schedule_id),
                 "task_status": task.status,
                 "dispatched_at": task.dispatched_at,
                 "completed_at": task.completed_at,

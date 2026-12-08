@@ -150,7 +150,7 @@ def schedule_video_reviews(session, schedules, *, now=None):
             if bound and video.privacy_status != "public" and utc(schedule.planned_utc_time) <= now:
                 issues.append(_warning("publish_overdue", "排期时间已过，本次视频仍未公开，请检查"))
             selectable = bool(current and not occupied and not identity_conflict and language_check not in {"mismatch", "conflict"}
-                              and video.privacy_status != "public" and not was_public and state in {"private", "unlisted", "scheduled"} and not video.is_blocked and not youtube_blocked)
+                              and video.privacy_status != "public" and not was_public and state in {"private", "unlisted", "scheduled"} and not video.is_blocked)
             candidates.append({"video_id": video.youtube_video_id, "title": video.title,
                 "file_name": video.original_file_name, "url": video.url,
                 "thumbnail_url": f"https://i.ytimg.com/vi/{video.youtube_video_id}/default.jpg",
@@ -219,7 +219,12 @@ def reconcile_channel_schedules(session, channel_id, *, now=None):
             continue
         if not schedule.source_video_id and not schedule.source_video_overridden and schedule.status not in {"cancelled", "replaced", "published"}:
             same_drama = [s for s in schedules if s.drama_id == schedule.drama_id and s.status not in {"cancelled", "replaced", "published"} and not s.source_video_id]
-            options = [v for v in review["videos"] if v["selectable"] and v["language_check"] == "match" and v["video_id"] not in assigned]
+            options = [
+                v for v in review["videos"]
+                if v["selectable"] and v["language_check"] == "match" and v["video_id"] not in assigned
+            ]
+            if len(options) > 1:
+                options = [v for v in options if not v["youtube_blocked"]]
             if len(same_drama) == 1 and options and (len(options) == 1 or all(v["uploaded_at"] for v in options)):
                 _bind(session, schedule, options[0]["video_id"], manual=False)
                 assigned.add(options[0]["video_id"])

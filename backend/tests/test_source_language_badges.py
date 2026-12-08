@@ -77,3 +77,31 @@ for(const view of ['dramas','workorders','packages','schedules']){await click({v
 for(const mode of ['full','all-day']){await click({action:'schedule-view-mode',mode},'[data-action]');badges(mode);}
 await click({action:'go-drama-progress'},'[data-action]');badges('drama progress');
 """)
+
+
+def test_workorder_overview_includes_unbound_schedule_video_without_assigning_it(store):
+    from zhiju.models import OperationTask, SyncWatermark, YoutubeVideo
+
+    with TenantSession(store, info={'tenant_id': 'tenant-a'}) as session:
+        now = datetime(2026, 12, 8, 12)
+        session.get(Channel, 'channel-a').default_language = 'pt'
+        session.get(OperationTask, 'task-a').schedule_id = 'schedule-video'
+        session.add_all([
+            ChannelScheduleEntry(id='schedule-video', channel_id='channel-a', drama_id='drama-a',
+                publish_slot_id='slot-video', publish_date=date(2026, 12, 10),
+                planned_local_time=datetime(2026, 12, 10, 7), planned_beijing_time=datetime(2026, 12, 10, 7),
+                planned_utc_time=datetime(2026, 12, 9, 23), idempotency_key='schedule-video'),
+            SyncWatermark(channel_id='channel-a', data_type='videos', status='completed', data_through_at=now),
+            YoutubeVideo(channel_id='channel-a', youtube_video_id='xwX97Z3vBRw', title='剧目',
+                original_file_name='剧目_葡萄牙语.mp4', privacy_status='private', publish_status='draft',
+                upload_status='processed', uploaded_at=now, last_synced_at=now, source='youtube_sync',
+                region_restriction={'blocked': ['BR']}, url='https://www.youtube.com/watch?v=xwX97Z3vBRw'),
+        ])
+        session.commit()
+
+        row = TaskOverview.model_validate(list_task_overview(session)[0])
+        assert row.source_video_id is None
+        assert row.video_sync['selected'] is None
+        video, = row.video_sync['videos']
+        assert (video['video_id'], video['language_check']) == ('xwX97Z3vBRw', 'match')
+        assert video['youtube_blocked'] and video['selectable']
