@@ -64,3 +64,4 @@ class ZhiheProgressSyncResult(BaseModel):
     updated: int
     skipped_stale: int
     skipped_unmatched: int
+    skipped_invalid_timestamp: int

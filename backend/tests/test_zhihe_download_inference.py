@@ -44,14 +44,14 @@ def test_any_completed_following_node_implies_download_completed(progress_client
     result = sync_zhihe_progress(session, source(remote_statuses, remote_time))
     response = client.get(f"/api/v3/dramas/{drama_id}/production-state")
 
-    assert result == {"fetched": 1, "updated": 1, "skipped_stale": 0, "skipped_unmatched": 0}
+    assert result == {"fetched": 1, "updated": 1, "skipped_stale": 0, "skipped_unmatched": 0, "skipped_invalid_timestamp": 0}
     assert response.status_code == 200
     assert response.json()["cloud_download_status"] == "completed"
     for node, status in statuses.items():
         assert response.json()[f"{node}_status"] == status
     # The next sync must neither repeat the repair nor overwrite newer source state.
     assert sync_zhihe_progress(session, source(remote_statuses, remote_time)) == {
-        "fetched": 1, "updated": 0, "skipped_stale": 1, "skipped_unmatched": 0,
+        "fetched": 1, "updated": 0, "skipped_stale": 1, "skipped_unmatched": 0, "skipped_invalid_timestamp": 0,
     }
 
 

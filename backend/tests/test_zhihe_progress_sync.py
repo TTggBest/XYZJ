@@ -74,7 +74,10 @@ def test_zhihe_sync_uses_returned_nodes_and_preserves_zhiju_owned_fields() -> No
 
         client = SimpleNamespace(
             iter_progress_items=lambda **_: iter(
-                [_remote_item(title=title, drama_id=f"ZH-{suffix}", updated_at="2026-08-31T10:00:00+08:00")]
+                [
+                    _remote_item(title=title, drama_id=f"ZH-{suffix}", updated_at="None"),
+                    _remote_item(title=title, drama_id=f"ZH-{suffix}", updated_at="2026-08-31T10:00:00+08:00"),
+                ]
             )
         )
         result = sync_zhihe_progress(session, client)
@@ -86,10 +89,10 @@ def test_zhihe_sync_uses_returned_nodes_and_preserves_zhiju_owned_fields() -> No
         )
 
         assert result == {
-            "fetched": 1,
+            "fetched": 2,
             "updated": 1,
             "skipped_stale": 0,
-            "skipped_unmatched": 0,
+            "skipped_unmatched": 0, "skipped_invalid_timestamp": 1,
         }
         assert saved is not None
         assert saved.cloud_download_status == "completed"
@@ -182,6 +185,7 @@ def test_zhihe_sync_skips_stale_and_unmatched_items() -> None:
             "updated": 0,
             "skipped_stale": 1,
             "skipped_unmatched": 2,
+            "skipped_invalid_timestamp": 0,
         }
         assert saved is not None
         assert saved.parameter_normalization_status == "in_progress"
@@ -249,7 +253,7 @@ def test_zhihe_sync_repairs_cloud_download_when_completed_final_is_stale() -> No
             "fetched": 1,
             "updated": 1,
             "skipped_stale": 0,
-            "skipped_unmatched": 0,
+            "skipped_unmatched": 0, "skipped_invalid_timestamp": 0,
         }
         assert saved is not None
         assert saved.cloud_download_status == "completed"

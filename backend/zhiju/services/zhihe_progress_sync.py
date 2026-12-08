@@ -183,6 +183,7 @@ def sync_zhihe_progress(
         "updated": 0,
         "skipped_stale": 0,
         "skipped_unmatched": 0,
+        "skipped_invalid_timestamp": 0,
     }
     synced_at = datetime.now(timezone.utc).replace(tzinfo=None)
     for item in client.iter_progress_items(updated_after=updated_after):
@@ -205,7 +206,11 @@ def sync_zhihe_progress(
         state = session.scalar(
             select(DramaProductionState).where(DramaProductionState.drama_id == drama.id)
         )
-        source_updated_at = _utc_naive(str(item["updated_at"]))
+        try:
+            source_updated_at = _utc_naive(str(item.get("updated_at")))
+        except ValueError:
+            result["skipped_invalid_timestamp"] += 1
+            continue
         repaired_cloud_download = (
             _complete_cloud_download_from_following_nodes(state)
             if state is not None

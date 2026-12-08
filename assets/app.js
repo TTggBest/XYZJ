@@ -2851,7 +2851,7 @@
       else if (action === "sync-zhihe-progress") {
         button.disabled = true;
         const result = await api("/integrations/zhihe/drama-progress/sync", { method: "POST" });
-        notify(`智核进度同步完成：获取 ${result.fetched}，更新 ${result.updated}，旧数据 ${result.skipped_stale}，未匹配 ${result.skipped_unmatched}`);
+        notify(`智核进度同步完成：获取 ${result.fetched}，更新 ${result.updated}，旧数据 ${result.skipped_stale}，未匹配 ${result.skipped_unmatched}，更新时间无效 ${result.skipped_invalid_timestamp}`);
         await loadView("dramaProgress", { preservePosition: true });
       }
       else if (action === "edit-drama-progress") {
