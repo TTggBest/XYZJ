@@ -1,7 +1,7 @@
 from io import BytesIO
 import pytest
 from openpyxl import Workbook, load_workbook
-from zhiju.services.xiaowu_sync import parse_binding, parse_cid, match_binding, export_workbook, BINDING_HEADERS, CID_HEADERS
+from zhiju.services.xiaowu_sync import parse_binding, parse_cid, match_cid, match_binding, export_workbook, BINDING_HEADERS, CID_HEADERS, CID_TEMPLATE
 
 
 def xlsx(rows):
@@ -25,22 +25,29 @@ def test_binding_missing_conflict_and_wrong_channel_are_visible():
     assert match_binding(rows,{})[0]['issues']
 
 
-def test_csv_quoted_claimants_bom_multiple_rows_preserved():
-    data = '\ufeff片单名,视频链接,禁播方\r\n剧甲,https://youtube.com/watch?v=abc,"FUTURE TV Co,Ltd （未来电视有限公司）"\r\n剧甲,https://youtube.com/watch?v=abc,另一权利方\r\n'.encode()
-    rows = parse_cid(data,'泰国.csv')
-    assert len(rows)==2
-    assert rows[0]['values']==['','杭州小五和她的兄弟们科技有限公司','剧甲','https://youtube.com/watch?v=abc','FUTURE TV Co,Ltd （未来电视有限公司）','']
-    book = load_workbook(BytesIO(export_workbook('cid', rows)))
-    assert list(next(book.active.values))==CID_HEADERS
-    assert book.active.cell(2,2).value=='杭州小五和她的兄弟们科技有限公司'
-    assert book.active.cell(2,1).value is None
-    assert book.active.cell(2,6).value is None
+def test_cid_keeps_template_and_merges_claimants_across_files():
+    first = parse_cid(
+        '\ufeff片单名,视频链接,禁播方\r\n剧甲,https://youtube.com/watch?v=dQw4w9WgXcQ,"FUTURE TV Co,Ltd"\r\n'.encode(),
+        'one.csv',
+    )
+    second = parse_cid('片单名,视频链接,禁播方\n剧甲,https://youtu.be/dQw4w9WgXcQ,另一权利方\n'.encode(), 'two.csv')
+    context = {'dQw4w9WgXcQ': {'channel': 'UC' + 'a' * 22, 'video_title': ''}}
+    rows = match_cid(first + second + second, context)
+    assert len(rows) == 1
+    sheet = load_workbook(BytesIO(export_workbook('cid', rows))).active
+    template = load_workbook(CID_TEMPLATE).active
+    assert sheet.title == template.title
+    assert list(sheet.values)[:2] == list(template.values)
+    assert sheet['A1'].style_id == template['A1'].style_id
+    assert sheet.row_dimensions[2].height == template.row_dimensions[2].height
+    assert list(sheet.values)[2] == ('dQw4w9WgXcQ', 'UC' + 'a' * 22, None, 'FUTURE TV Co,Ltd,另一权利方', '剧甲')
 
 
 def test_invalid_row_is_not_silently_dropped_and_export_blocks():
-    rows=parse_cid('片单名,视频链接,禁播方\n甲,,乙\n'.encode(),'a.csv')
-    assert len(rows)==1 and rows[0]['issues']
-    with pytest.raises(ValueError): export_workbook('cid',rows)
+    rows = match_cid(parse_cid('片单名,视频链接,禁播方\n甲,,乙\n'.encode(), 'a.csv'), {})
+    assert len(rows) == 1 and len(rows[0]['issues']) == 2
+    with pytest.raises(ValueError):
+        export_workbook('cid', rows)
 
 
 def test_binding_export_exact_headers_and_fixed_package():
@@ -83,17 +90,27 @@ def test_preview_and_binary_export_http_entry(store):
         with TenantSession(store,info={'tenant_id':'tenant-a'}) as s: yield s
     app.dependency_overrides[get_tenant_db]=db
     client=TestClient(app)
-    first=('files',('one.csv','片单名,视频链接,禁播方\n甲,https://youtube.com/watch?v=abc,机构甲\n'.encode(),'text/csv'))
-    second=('files',('two.csv','片单名,视频链接,禁播方\n乙,https://youtube.com/watch?v=def,机构乙\n'.encode(),'text/csv'))
-    response=client.post('/api/v3/xiaowu-sync/preview/cid',files=[first,second])
-    assert response.status_code==200,response.text
-    preview=response.json()
-    assert preview['file_count']==2 and preview['total']==2
-    output=client.post('/api/v3/xiaowu-sync/export',json={'kind':'cid','rows':preview['rows']})
-    assert output.status_code==200
-    book=load_workbook(BytesIO(output.content))
-    assert book.active.max_row==3
-    assert book.active.cell(3,3).value=='乙'
+    channel_id = 'UC' + 'a' * 22
+    with TenantSession(store, info={'tenant_id': 'tenant-a'}) as session:
+        session.get(Channel, 'channel-a').youtube_channel_id = channel_id
+        session.add(YoutubeVideo(youtube_video_id='dQw4w9WgXcQ', channel_id='channel-a',
+                                 title='视频甲', url='https://youtu.be/dQw4w9WgXcQ',
+                                 privacy_status='public', publish_status='published', source='youtube_sync'))
+        session.commit()
+    first = ('files', ('one.csv', '片单名,视频链接,禁播方\n甲,https://youtube.com/watch?v=dQw4w9WgXcQ,机构甲\n'.encode(), 'text/csv'))
+    second = ('files', ('two.csv', f'片单名,视频链接,禁播方,频道ID\n乙,https://youtube.com/shorts/00000000001,机构乙,{channel_id}\n'.encode(), 'text/csv'))
+    response = client.post('/api/v3/xiaowu-sync/preview/cid', files=[first, second])
+    assert response.status_code == 200, response.text
+    preview = response.json()
+    assert preview['headers'] == CID_HEADERS
+    assert preview['file_count'] == 2 and preview['total'] == 2 and preview['issue_count'] == 0
+    output = client.post('/api/v3/xiaowu-sync/export', json={'kind': 'cid', 'rows': preview['rows']})
+    assert output.status_code == 200, output.text
+    book = load_workbook(BytesIO(output.content))
+    assert list(book.active.values)[2:] == [
+        ('dQw4w9WgXcQ', channel_id, '视频甲', '机构甲', '甲'),
+        ('00000000001', channel_id, None, '机构乙', '乙'),
+    ]
     assert client.post('/api/v3/xiaowu-sync/preview/cid',files={'files':('bad.csv',b'wrong','text/csv')}).status_code==422
 
 

@@ -34,7 +34,7 @@ const setTimeout=callback=>callback();
  const pending=uploadXiaowu({});assert(state.xiaowuBusy.cid);assert(root.innerHTML.includes('正在读取文件并处理'));assert.deepEqual(lastPayload.files,[one,two]);
  await uploadXiaowu({});assert.equal(requestCount,1);
  selectXiaowuFiles([one]);assert.equal(state.xiaowuFiles.cid.length,2);
- resolveUpload({kind:'cid',headers:['授权方','视频链接'],file_count:2,total:2,issue_count:0,rows:[{file:'one.csv',line:2,values:['公司','https://youtube.com/a'],issues:[]}]});
+ resolveUpload({kind:'cid',headers:['*视频ID/Video ID','*频道ID/Channel ID'],file_count:2,total:2,issue_count:0,rows:[{file:'one.csv',line:2,values:['dQw4w9WgXcQ','UC'+'a'.repeat(22)],issues:[]}]});
  await pending;assert(!state.xiaowuBusy.cid);assert(root.innerHTML.includes('全部通过，可以下载'));
  const button={disabled:false,textContent:''};await downloadXiaowu(button);assert.equal(downloaded,'小五解CID汇总.xlsx');assert.equal(button.disabled,false);
  selectXiaowuFiles([one]);assert.equal(state.xiaowuPreviews.cid,null);

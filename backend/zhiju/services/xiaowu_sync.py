@@ -1,6 +1,8 @@
 """小五登记文件转换；只读智矩数据，不提交到第三方。"""
 import csv
+import re
 from io import BytesIO, StringIO
+from pathlib import Path
 from zipfile import BadZipFile
 
 from openpyxl import Workbook, load_workbook
@@ -10,11 +12,14 @@ from sqlalchemy import or_, select
 from zhiju.models.identity import Channel
 from zhiju.models.operations import ChannelScheduleEntry, Drama, Language
 from zhiju.models.youtube import YoutubeVideo
-from zhiju.services.feishu_sync import DRAMA_LANGUAGE_COLUMNS
+from zhiju.services.feishu_sync import DRAMA_LANGUAGE_COLUMNS, video_id_from_url
 
 BINDING_HEADERS = ['*视频ID/Video ID', "*作品名称/Works's name", '*运作套餐/Operational Package', '发布语种/Publish language']
-CID_HEADERS = ['填写方名称', '授权方', '片单名', '视频链接', '禁播方（如不是被xiaowu匹配，请务必在此列备注）', '授权证明']
-AUTHORIZER = '杭州小五和她的兄弟们科技有限公司'
+CID_HEADERS = ['*视频ID/Video ID', '*频道ID/Channel ID', '视频标题/Video title',
+               '*版权冲突方/Copyright claimant', '*短剧名/Series name']
+CID_TEMPLATE = Path(__file__).with_name('templates') / 'copyright_issue_import.xlsx'
+VIDEO_ID = re.compile(r'[A-Za-z0-9_-]{11}')
+CHANNEL_ID = re.compile(r'UC[A-Za-z0-9_-]{22}')
 PACKAGE = '译制代运营'
 # 小五登记系统接受的语种名称，与频道内部语言标签分开。
 XIAOWU_LANGUAGE_NAMES = {'巴西葡萄牙语':'葡萄牙语', '印度尼西亚语':'印尼语'}
@@ -76,7 +81,8 @@ def binding_context(session, rows):
         channel = channels.get(next(iter(linked_channels))) if len(linked_channels)==1 else None
         names = sorted({titles[m.drama_id] for m in matches if m.drama_id in titles})
         result[vid] = {'channel': channel.youtube_channel_id if channel else '',
-                       'titles':names, 'language': languages.get(channel.default_language, '') if channel else '',
+                       'titles':names, 'video_title':matched_videos[0].title if matched_videos else '',
+                       'language': languages.get(channel.default_language, '') if channel else '',
                        'source':'频道上架信息 → 排期' if matched_videos and matched_schedules else ('频道上架信息' if matched_videos else '排期视频ID')}
     return result
 
@@ -119,11 +125,61 @@ def parse_cid(content, filename):
     for row in reader:
         if not any(text(v) for v in row.values() if isinstance(v,str)):
             continue
-        values=[text(row.get(k)) for k in ['片单名','视频链接','禁播方']]
-        issues=[f'{k}为空' for k,v in zip(['片单名','视频链接','禁播方'],values) if not v]
-        result.append({'file':filename,'line':reader.line_num,'values':['',AUTHORIZER,*values,''],'issues':issues})
+        link = text(row.get('视频链接'))
+        try:
+            video_id = video_id_from_url(link if '://' in link else 'https://' + link)
+        except ValueError:
+            video_id = ''
+        result.append({
+            'file': filename, 'line': reader.line_num, 'video_id': video_id,
+            'channel_id': text(row.get('频道ID')), 'video_title': text(row.get('视频标题')),
+            'claimant': text(row.get('禁播方')), 'series': text(row.get('片单名')),
+        })
     if not result:
         raise ValueError(f'{filename}：没有 CID 数据')
+    return result
+
+
+def match_cid(rows, context):
+    result = []
+    by_video = {}
+    for row in rows:
+        video_id = row['video_id']
+        match = context.get(video_id)
+        channel = row['channel_id'] or (match['channel'] if match else '')
+        title = row['video_title'] or (match.get('video_title', '') if match else '')
+        claimant, series = row['claimant'], row['series']
+        issues = []
+        if not VIDEO_ID.fullmatch(video_id):
+            issues.append('视频链接中没有有效的 YouTube 视频 ID')
+        if not CHANNEL_ID.fullmatch(channel):
+            issues.append('缺少有效的频道 ID，请同步频道视频或在 CSV 中填写频道ID')
+        elif match and channel != match['channel']:
+            issues.append('频道 ID 与智矩记录不一致或存在冲突')
+        if not claimant:
+            issues.append('版权冲突方为空')
+        if not series:
+            issues.append('短剧名为空')
+
+        preview = {**row, 'values': [video_id, channel, title, claimant, series], 'issues': issues}
+        if issues:
+            result.append(preview)
+            continue
+        prior = by_video.get(video_id)
+        if prior is None:
+            result.append(preview)
+            by_video[video_id] = (preview, [claimant])
+            continue
+        existing, claimants = prior
+        if (channel, series) != (existing['values'][1], existing['values'][4]):
+            preview['issues'].append('同一视频的频道 ID 或短剧名不一致')
+            result.append(preview)
+            continue
+        if claimant not in claimants:
+            claimants.append(claimant)
+            existing['values'][3] = ','.join(claimants)
+        if not existing['values'][2]:
+            existing['values'][2] = title
     return result
 
 
@@ -131,29 +187,38 @@ def export_workbook(kind, rows):
     if kind not in {'binding','cid'} or not rows:
         raise ValueError('没有可导出的数据')
     headers = BINDING_HEADERS if kind=='binding' else CID_HEADERS
-    book=Workbook(); sheet=book.active; sheet.title='视频绑定' if kind=='binding' else '解CID'
-    sheet.append(headers)
+    book = Workbook() if kind == 'binding' else load_workbook(CID_TEMPLATE)
+    sheet = book.active
+    if kind == 'binding':
+        sheet.title = '视频绑定'
+        sheet.append(headers)
     for row in rows:
-        values=[text(v) for v in row['values']]
-        if row.get('issues') or len(values)!=len(headers):
-            raise ValueError('存在待核对的数据，请先修正后重新上传')
-        if kind=='binding':
-            values[2]=PACKAGE
-            values[3]=XIAOWU_LANGUAGE_NAMES.get(values[3], values[3])
-            if not all(values): raise ValueError('视频ID、作品名称和发布语种不能为空')
-        else:
-            values[0]=''; values[1]=AUTHORIZER; values[5]=''
-            if not all(values[2:5]): raise ValueError('片单名、视频链接和禁播方不能为空')
-        sheet.append(values)
+        values = [text(v) for v in row['values']]
+        if row.get('issues') or len(values) != len(headers):
+            raise ValueError('存在待核对的数据，请重新上传并核对预览')
+        if kind == 'binding':
+            values[2] = PACKAGE
+            values[3] = XIAOWU_LANGUAGE_NAMES.get(values[3], values[3])
+            if not all(values):
+                raise ValueError('视频ID、作品名称和发布语种不能为空')
+        elif not (VIDEO_ID.fullmatch(values[0]) and CHANNEL_ID.fullmatch(values[1]) and values[3] and values[4]):
+            raise ValueError('需要有效的视频ID、频道ID、版权冲突方和短剧名')
+        sheet.append([value or None for value in values])
         for cell in sheet[sheet.max_row]:
-            cell.data_type='s'
-            cell.alignment=Alignment(vertical='center',wrap_text=True)
-        if kind=='cid':
-            link=sheet.cell(sheet.max_row,4); link.hyperlink=values[3]; link.style='Hyperlink'
-    for cell in sheet[1]:
-        cell.font=Font(bold=True,color='FFFFFF'); cell.fill=PatternFill('solid',fgColor='087F5B')
-        cell.alignment=Alignment(vertical='center',wrap_text=True)
-    widths=[24,50,28,25] if kind=='binding' else [22,58,48,62,65,25]
-    for i,width in enumerate(widths,1): sheet.column_dimensions[sheet.cell(1,i).column_letter].width=width
-    sheet.row_dimensions[1].height=34; sheet.freeze_panes='A2'; sheet.auto_filter.ref=sheet.dimensions
-    output=BytesIO(); book.save(output); return output.getvalue()
+            if cell.value is not None:
+                cell.data_type = 's'
+            if kind == 'binding':
+                cell.alignment = Alignment(vertical='center', wrap_text=True)
+    if kind == 'binding':
+        for cell in sheet[1]:
+            cell.font = Font(bold=True, color='FFFFFF')
+            cell.fill = PatternFill('solid', fgColor='087F5B')
+            cell.alignment = Alignment(vertical='center', wrap_text=True)
+        for i,width in enumerate([24,50,28,25],1):
+            sheet.column_dimensions[sheet.cell(1,i).column_letter].width = width
+        sheet.row_dimensions[1].height = 34
+        sheet.freeze_panes = 'A2'
+        sheet.auto_filter.ref = sheet.dimensions
+    output = BytesIO()
+    book.save(output)
+    return output.getvalue()

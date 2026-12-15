@@ -7,7 +7,7 @@ from pydantic import BaseModel
 from sqlalchemy.orm import Session
 
 from zhiju.auth_context import get_tenant_db
-from zhiju.services.xiaowu_sync import BINDING_HEADERS, CID_HEADERS, binding_context, export_workbook, match_binding, parse_binding, parse_cid
+from zhiju.services.xiaowu_sync import BINDING_HEADERS, CID_HEADERS, binding_context, export_workbook, match_binding, match_cid, parse_binding, parse_cid
 
 router = APIRouter(prefix='/v3/xiaowu-sync', tags=['xiaowu-sync'])
 
@@ -24,7 +24,8 @@ def preview(kind: Literal['binding','cid'], files: list[UploadFile] = File(...),
                 raise ValueError('视频绑定需要 XLSX，解 CID 需要 CSV')
             content=file.file.read()
             rows.extend(parse_binding(content,filename) if kind=='binding' else parse_cid(content,filename))
-        if kind=='binding': rows=match_binding(rows,binding_context(session,rows))
+        context = binding_context(session, rows)
+        rows = match_binding(rows, context) if kind == 'binding' else match_cid(rows, context)
     except ValueError as exc:
         raise HTTPException(422,str(exc)) from exc
     return {'kind':kind,'headers': BINDING_HEADERS if kind=='binding' else CID_HEADERS,'rows':rows,
