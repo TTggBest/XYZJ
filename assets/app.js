@@ -2321,10 +2321,11 @@
   function settingValue(name, value, mono = false) {
     return `<div class="setting-value"><span>${esc(name)}</span><strong class="${mono ? "mono" : ""}">${esc(value ?? "—")}</strong></div>`;
   }
-  const EXECUTOR_MODEL_SUGGESTIONS = ["gpt-6.2-sol"];
+  const EXECUTOR_MODEL_OPTIONS = ["gpt-6.1-sol", "gpt-6.2-sol"];
+  const CUSTOM_EXECUTOR_MODEL = "__custom__";
 
   function v14SettingsForm(config = {}, { modal = false } = {}) {
-    const models = [...new Set([config.default_model, ...(config.available_models || []), ...EXECUTOR_MODEL_SUGGESTIONS].filter(Boolean))];
+    const models = [...new Set([config.default_model, ...(config.available_models || []), ...EXECUTOR_MODEL_OPTIONS].filter(Boolean))];
     const heading = modal ? "" : `<header class="settings-content-head"><div><h2>运营包执行主机设置</h2></div></header>`;
     return `${heading}
       <form id="v14SettingsForm" class="form-grid executor-settings-form">
@@ -2338,9 +2339,14 @@
         </div>
         <div class="field">
           <label for="executorDefaultModel">模型</label>
-          <input class="input mono" id="executorDefaultModel" name="default_model" value="${esc(config.default_model || "")}" required list="v14ModelOptions" aria-describedby="executorModelHelp">
-          <datalist id="v14ModelOptions">${models.map(model => `<option value="${esc(model)}"></option>`).join("")}</datalist>
-          <span class="field-help" id="executorModelHelp">执行账号需有模型使用权限。可从建议中选择，也可输入模型名。</span>
+          <select class="select mono" id="executorDefaultModel" name="default_model" required aria-describedby="executorModelHelp">
+            <option value="" disabled ${config.default_model ? "" : "selected"}>选择模型</option>
+            ${models.map(model => `<option value="${esc(model)}" ${model === config.default_model ? "selected" : ""}>${esc(model)}</option>`).join("")}
+            <option value="${CUSTOM_EXECUTOR_MODEL}">手动输入模型</option>
+          </select>
+          <label for="executorCustomModel" id="executorCustomModelLabel" hidden>自定义模型名</label>
+          <input class="input mono" id="executorCustomModel" name="custom_model" hidden disabled>
+          <span class="field-help" id="executorModelHelp">执行账号需有模型使用权限。</span>
         </div>
         <div class="field">
           <label for="executorScheduleKind">默认排期剧种</label>
@@ -3642,6 +3648,15 @@
   });
 
   document.addEventListener("change", async event => {
+    if (event.target.id === "executorDefaultModel") {
+      const custom = event.target.value === CUSTOM_EXECUTOR_MODEL;
+      const input = el("executorCustomModel");
+      el("executorCustomModelLabel").hidden = !custom;
+      input.hidden = input.disabled = !custom;
+      input.required = custom;
+      if (custom) input.focus();
+      return;
+    }
     if (event.target.id === "schedulePlanDailyCount") {
       const fields = el("schedulePlanTopics");
       const previous = Object.fromEntries([...fields.querySelectorAll("[data-topic-slot]")].map(select => [select.dataset.topicSlot, select.value]));
@@ -3852,7 +3867,9 @@
         }
         const rules = previous.rules || {}; // Only existing legacy snapshots use these rules.
         const channelInputs = await readJsonFile("channels_file", previous.channel_inputs);
-        const payload = {host_id: data.host_id.trim(), account_profile: data.account_profile.trim(), default_model: data.default_model.trim(), available_models: [...new Set([...(previous.available_models || []), ...EXECUTOR_MODEL_SUGGESTIONS, data.default_model.trim()])], rules, channel_inputs: channelInputs, default_schedule_drama_kind: data.default_schedule_drama_kind || previous.default_schedule_drama_kind || "ai_live_action"};
+        const model = (data.default_model === CUSTOM_EXECUTOR_MODEL ? data.custom_model : data.default_model)?.trim();
+        if (!model) throw new Error("请选择模型或填写模型名");
+        const payload = {host_id: data.host_id.trim(), account_profile: data.account_profile.trim(), default_model: model, available_models: [...new Set([...(previous.available_models || []), ...EXECUTOR_MODEL_OPTIONS, model])], rules, channel_inputs: channelInputs, default_schedule_drama_kind: data.default_schedule_drama_kind || previous.default_schedule_drama_kind || "ai_live_action"};
         await api("/v14/settings", {method: "PUT", body: JSON.stringify(payload), expectedRevision});
         state.v14Config = payload; notify("V14 配置已保存；旧运行快照不变"); closeModal();
         if (state.view === "settings") await loadView("settings");
