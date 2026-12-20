@@ -85,7 +85,14 @@ await page.document.emit('change',{target:select});
 assert.match(choices.innerHTML,/旧AI剧/);assert.doesNotMatch(choices.innerHTML,/新真人剧/);
 await click('v14-settings');
 assert.match(page.nodes.get('modalBody').innerHTML,/默认排期剧种/);
+assert.match(page.nodes.get('modalBody').innerHTML,/<option value="gpt-6\.2-sol">/);
+assert.match(page.nodes.get('modalBody').innerHTML,/name="default_model" value="test-model"/);
 const settingsForm={id:'v14SettingsForm',values:{host_id:'d1',account_profile:'current',default_model:'test-model',default_schedule_drama_kind:'ai_live_action'},elements:{channels_file:{files:[]}},matches:()=>false};
 await page.document.emit('submit',{target:settingsForm});
 assert.equal(config.default_schedule_drama_kind,'ai_live_action');assert.equal(config.host_id,'d1');
+assert.deepEqual(config.available_models,['gpt-6.2-sol','test-model']);
+settingsForm.values.default_model='gpt-6.2-sol';
+await page.document.emit('submit',{target:settingsForm});
+assert.equal(config.default_model,'gpt-6.2-sol');
+assert.deepEqual(config.available_models,['gpt-6.2-sol','test-model']);
 ''')

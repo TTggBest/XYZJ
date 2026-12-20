@@ -2321,12 +2321,49 @@
   function settingValue(name, value, mono = false) {
     return `<div class="setting-value"><span>${esc(name)}</span><strong class="${mono ? "mono" : ""}">${esc(value ?? "—")}</strong></div>`;
   }
-  function v14SettingsForm(config = {}) {
-    return `<header class="settings-content-head"><div><h2>运营包执行主机设置</h2><p>配置保存在当前公司云端；Codex 凭据只留在本机。现有飞书同步全部保留。</p></div></header><form id="v14SettingsForm" class="form-grid"><div class="field"><label>执行主机设备 ID</label><input class="input mono" name="host_id" value="${esc(config.host_id || auth.current()?.device?.id || "")}" required maxlength="36"></div><div class="field"><label>本机账号配置名</label><input class="input" name="account_profile" value="${esc(config.account_profile || "current")}" required></div><div class="field field-wide"><label>模型（账号必须有使用权限，不自动回退）</label><input class="input mono" name="default_model" value="${esc(config.default_model || "")}" required list="v14ModelOptions"><datalist id="v14ModelOptions">${(config.available_models || []).map(model => `<option value="${esc(model)}"></option>`).join("")}</datalist></div><div class="field"><label>默认排期剧种</label><select class="select" name="default_schedule_drama_kind">${dramaKindOptions(config.default_schedule_drama_kind || "ai_live_action")}</select><span class="field-help">排期时可临时选择其他剧种。</span></div><p class="field-wide settings-muted">生产规则来自所选完整 Skills 版本，请在“运营包流程版本”管理；此处配置主机、模型、频道数据和默认排期剧种。</p><div class="field"><label>频道材料 JSON${config.channel_inputs ? "（已配置，不选文件则保留）" : ""}</label><input class="input" type="file" name="channels_file" accept="application/json,.json" ${config.channel_inputs ? "" : "required"}></div><p class="field-wide settings-muted">材料按频道内部 ID 对应。新设置仅影响新运行，已运行工单保留原快照。此处不填写登录密码或令牌。</p><div class="form-actions"><button class="button button-primary" type="submit">保存执行配置</button><button class="button button-secondary" type="button" data-action="v14-authorize">授权本机执行并下载配置</button></div></form>`;
+  const EXECUTOR_MODEL_SUGGESTIONS = ["gpt-6.2-sol"];
+
+  function v14SettingsForm(config = {}, { modal = false } = {}) {
+    const models = [...new Set([config.default_model, ...(config.available_models || []), ...EXECUTOR_MODEL_SUGGESTIONS].filter(Boolean))];
+    const heading = modal ? "" : `<header class="settings-content-head"><div><h2>运营包执行主机设置</h2></div></header>`;
+    return `${heading}
+      <form id="v14SettingsForm" class="form-grid executor-settings-form">
+        <div class="field">
+          <label for="executorHostId">执行主机设备 ID</label>
+          <input class="input mono" id="executorHostId" name="host_id" value="${esc(config.host_id || auth.current()?.device?.id || "")}" required maxlength="36">
+        </div>
+        <div class="field">
+          <label for="executorAccountProfile">本机账号配置名</label>
+          <input class="input" id="executorAccountProfile" name="account_profile" value="${esc(config.account_profile || "current")}" required>
+        </div>
+        <div class="field">
+          <label for="executorDefaultModel">模型</label>
+          <input class="input mono" id="executorDefaultModel" name="default_model" value="${esc(config.default_model || "")}" required list="v14ModelOptions" aria-describedby="executorModelHelp">
+          <datalist id="v14ModelOptions">${models.map(model => `<option value="${esc(model)}"></option>`).join("")}</datalist>
+          <span class="field-help" id="executorModelHelp">执行账号需有模型使用权限。可从建议中选择，也可输入模型名。</span>
+        </div>
+        <div class="field">
+          <label for="executorScheduleKind">默认排期剧种</label>
+          <select class="select" id="executorScheduleKind" name="default_schedule_drama_kind">${dramaKindOptions(config.default_schedule_drama_kind || "ai_live_action")}</select>
+          <span class="field-help">排期时可临时选择其他剧种。</span>
+        </div>
+        <div class="field field-wide executor-settings-material">
+          <label for="executorChannelsFile">频道材料 JSON</label>
+          <input class="input" id="executorChannelsFile" type="file" name="channels_file" accept="application/json,.json" ${config.channel_inputs ? "" : "required"}>
+          <span class="field-help">${config.channel_inputs ? "已配置，重新上传可替换。材料按频道内部 ID 对应。" : "上传按频道内部 ID 对应的材料。"}</span>
+        </div>
+        <div class="form-actions executor-settings-actions">
+          <p class="settings-muted">配置保存到当前公司，供新运行使用。Codex 凭据保存在执行主机。</p>
+          <div class="executor-settings-buttons">
+            <button class="button button-secondary" type="button" data-action="v14-authorize">授权本机执行并下载配置</button>
+            <button class="button button-primary" type="submit">保存执行配置</button>
+          </div>
+        </div>
+      </form>`;
   }
   async function showV14Settings() {
     state.v14Config = await api("/v14/settings");
-    openModal("执行主机设置", v14SettingsForm(state.v14Config || {}));
+    openModal("执行主机设置", v14SettingsForm(state.v14Config || {}, { modal: true }));
   }
   function deviceForm(device = {}) {
     const value = (key, fallback = "") => esc(device[key] ?? fallback);
@@ -3815,7 +3852,7 @@
         }
         const rules = previous.rules || {}; // Only existing legacy snapshots use these rules.
         const channelInputs = await readJsonFile("channels_file", previous.channel_inputs);
-        const payload = {host_id: data.host_id.trim(), account_profile: data.account_profile.trim(), default_model: data.default_model.trim(), available_models: [...new Set([...(previous.available_models || []), data.default_model.trim()])], rules, channel_inputs: channelInputs, default_schedule_drama_kind: data.default_schedule_drama_kind || previous.default_schedule_drama_kind || "ai_live_action"};
+        const payload = {host_id: data.host_id.trim(), account_profile: data.account_profile.trim(), default_model: data.default_model.trim(), available_models: [...new Set([...(previous.available_models || []), ...EXECUTOR_MODEL_SUGGESTIONS, data.default_model.trim()])], rules, channel_inputs: channelInputs, default_schedule_drama_kind: data.default_schedule_drama_kind || previous.default_schedule_drama_kind || "ai_live_action"};
         await api("/v14/settings", {method: "PUT", body: JSON.stringify(payload), expectedRevision});
         state.v14Config = payload; notify("V14 配置已保存；旧运行快照不变"); closeModal();
         if (state.view === "settings") await loadView("settings");
