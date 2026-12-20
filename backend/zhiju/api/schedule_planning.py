@@ -37,8 +37,8 @@ class Resume(BaseModel):
 
 
 @router.get('/schedule-planning/defaults')
-def defaults(s:Session=Depends(get_tenant_db)):
-    return service.planning_defaults(s)
+def defaults(channel_id: str | None = None, s:Session=Depends(get_tenant_db)):
+    return call(service.planning_defaults, s, channel_id)
 
 
 @router.get('/schedule-planning/workspace')

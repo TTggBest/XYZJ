@@ -573,3 +573,54 @@ def test_r3_repairs_only_missing_and_conflicting_rows_and_reuses_checkpoint(tmp_
     assert repaired[2]['plot_evidence'] == plot
     assert complete_assessment_batch(model, 'test', '规则', candidates, {'playlist'}, checkpoint) == repaired
     assert len(calls) == 2
+
+
+def test_launch_playlist_freezes_selection_and_validates_each_write(client, store, tmp_path):
+    seed(store, 2)
+    with TenantSession(store, info={'tenant_id': 'tenant-a'}) as session:
+        for playlist_id, channel_id in [('fixed', 'channel-a'), ('other', 'channel-a'), ('foreign', 'channel-b')]:
+            session.add(ChannelPlaylist(
+                id=playlist_id, channel_id=channel_id, local_name=playlist_id, status='active',
+                youtube_playlist_id='PL-' + playlist_id, url='https://www.youtube.com/playlist?list=PL-' + playlist_id,
+            ))
+        session.commit()
+        dna_id, _, _ = applied_sample(session)
+        install_rule(session, skill_catalog.SCHEDULING, 'channel-scheduling',
+                     zip_rule('references/qa.md', '按剧情判断题材'), 3)
+    base = '/api/v3/channels/channel-a'
+    assert client.put(base + '/hub', json={'launch_playlist_id': 'foreign'}).status_code == 422
+    client.put(base + '/hub', json={'launch_playlist_id': 'fixed'}).raise_for_status()
+    body = {'start_date': '2026-11-03', 'end_date': '2026-11-03', 'daily_count': 2, 'executor_protocol': 10,
+            'slot_topics': {'slot-plan': 'primary', 'slot-plan-secondary': 'secondary'}}
+    plan = client.post(base + '/schedule-plans', json=body).raise_for_status().json()
+    assert [p['id'] for p in plan['input_snapshot']['playlists']] == ['fixed']
+    claim = client.post('/api/v3/schedule-planning/claims', json={'host_id': 'device-a', 'executor_protocol': 10}).raise_for_status().json()
+    def judge(stage, model):
+        return {'rows': [
+            {'drama_id': row['id'], 'actual_theme': 'primary', 'strong_direction_ids': ['primary:1'],
+             'actual_direction': '女主主动反击', 'playlist_id': 'fixed', 'reason': '逐部判断',
+             'plot_evidence': row['content_summary']}
+            for row in plan['input_snapshot']['candidates']
+        ]}
+    result = generate(SimpleNamespace(generate=judge), claim, tmp_path)
+    path = f"/api/v3/schedule-plans/{plan['id']}"
+    wrong = deepcopy(result)
+    next(r for r in wrong['rows'] if r['drama_id'])['playlist_id'] = 'other'
+    assert client.put(path + '/result', json={'claim_id': claim['claim_id'], 'result': wrong}).status_code == 409
+    client.put(path + '/result', json={'claim_id': claim['claim_id'], 'result': result}).raise_for_status()
+    manual = [{k: r.get(k) for k in ('publish_date', 'publish_slot_id', 'drama_id', 'playlist_id')} for r in wrong['rows']]
+    assert client.put(path + '/manual-preview', json=manual).status_code == 409
+    assert client.put(path + '/manual-preview', json=[
+        {**row, 'playlist_id': 'fixed'} if row['drama_id'] else row for row in manual
+    ]).status_code == 200
+    with TenantSession(store, info={'tenant_id': 'tenant-a'}) as session:
+        session.get(ChannelPlaylist, 'fixed').status = 'archived'
+        session.commit()
+    assert client.post(path + '/apply').status_code == 409
+    assert client.post(base + '/schedule-plans', json=body).status_code == 409
+    client.put(base + '/hub', json={'launch_playlist_id': None}).raise_for_status()
+    assert client.post(path + '/apply').status_code == 409
+    next_plan = client.post(base + '/schedule-plans', json=body).raise_for_status().json()
+    assert [p['id'] for p in next_plan['input_snapshot']['playlists']] == ['other']
+    with TenantSession(store, info={'tenant_id': 'tenant-a'}) as session:
+        assert not list(session.scalars(select(ChannelScheduleEntry)))

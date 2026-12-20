@@ -540,8 +540,12 @@
   function channelHubForm(detail) {
     const channel = detail.channel, profile = detail.profile || {};
     const typeOptions = detail.drama_types.map(item => `<option value="${esc(item.code)}" ${channel.drama_type === item.code ? "selected" : ""}>${esc(item.name)}</option>`).join("");
+    const launchOptions = detail.playlists.filter(item => item.status === "active" || item.id === channel.launch_playlist_id)
+      .map(item => `<option value="${esc(item.id)}" ${item.id === channel.launch_playlist_id ? "selected" : ""}>${esc(item.local_name)}</option>`).join("");
+    const launchMissing = channel.launch_playlist_id && !detail.playlists.some(item => item.id === channel.launch_playlist_id);
+    const launchPicker = `<div class="field"><label for="launchPlaylist">起号期固定播放列表</label><select id="launchPlaylist" class="select" name="launch_playlist_id"><option value="">不固定</option>${launchMissing ? `<option value="${esc(channel.launch_playlist_id)}" selected>已绑定的列表不可用</option>` : ""}${launchOptions}</select></div>`;
     const identity = `<div class="channel-hub-identity">${settingValue("频道名", channel.original_name)}${settingValue("YouTube Channel ID", channel.youtube_channel_id, true)}${settingValue("频道地址", channel.youtube_channel_url || "—", true)}</div>`;
-    return `${identity}<form class="form-grid channel-hub-form" id="channelHubForm"><input type="hidden" name="channel_id" value="${esc(channel.id)}"><div class="field"><label>频道中文意思</label><input class="input" name="chinese_meaning" value="${esc(channel.chinese_meaning || "")}" maxlength="255"></div><div class="field"><label>初始题材</label><input class="input" name="default_genre" value="${esc(channel.default_genre || "")}" maxlength="120"></div><div class="field"><label>短剧类型</label><select class="select" name="drama_type"><option value="">暂未选择</option>${typeOptions}</select></div><div class="field field-wide"><label>频道说明</label><textarea class="textarea" name="description">${esc(profile.description || "")}</textarea></div><div class="field field-wide"><label>频道定位</label><textarea class="textarea" name="positioning">${esc(profile.positioning || "")}</textarea></div><div class="field field-wide"><label>头像出图词</label><textarea class="textarea" name="avatar_prompt">${esc(profile.avatar_prompt || "")}</textarea></div><div class="field field-wide"><label>横幅出图词</label><textarea class="textarea" name="banner_prompt">${esc(profile.banner_prompt || "")}</textarea></div><div class="field"><label>弹框方案</label><input class="input" name="popup_scheme" value="${esc(profile.popup_scheme || "")}" maxlength="120"></div><div class="field"><label>固定符号</label><input class="input" name="fixed_symbol" value="${esc(profile.fixed_symbol || "")}" maxlength="120"></div><div class="field field-wide"><label>标题模板</label><textarea class="textarea" name="title_template">${esc(profile.title_template || "")}</textarea></div><div class="form-actions"><button class="button button-primary" type="submit">${icon("save")} 保存频道资料</button></div></form>`;
+    return `${identity}<form class="form-grid channel-hub-form" id="channelHubForm"><input type="hidden" name="channel_id" value="${esc(channel.id)}"><div class="field"><label>频道中文意思</label><input class="input" name="chinese_meaning" value="${esc(channel.chinese_meaning || "")}" maxlength="255"></div><div class="field"><label>初始题材</label><input class="input" name="default_genre" value="${esc(channel.default_genre || "")}" maxlength="120"></div><div class="field"><label>短剧类型</label><select class="select" name="drama_type"><option value="">暂未选择</option>${typeOptions}</select></div>${launchPicker}<div class="field field-wide"><label>频道说明</label><textarea class="textarea" name="description">${esc(profile.description || "")}</textarea></div><div class="field field-wide"><label>频道定位</label><textarea class="textarea" name="positioning">${esc(profile.positioning || "")}</textarea></div><div class="field field-wide"><label>头像出图词</label><textarea class="textarea" name="avatar_prompt">${esc(profile.avatar_prompt || "")}</textarea></div><div class="field field-wide"><label>横幅出图词</label><textarea class="textarea" name="banner_prompt">${esc(profile.banner_prompt || "")}</textarea></div><div class="field"><label>弹框方案</label><input class="input" name="popup_scheme" value="${esc(profile.popup_scheme || "")}" maxlength="120"></div><div class="field"><label>固定符号</label><input class="input" name="fixed_symbol" value="${esc(profile.fixed_symbol || "")}" maxlength="120"></div><div class="field field-wide"><label>标题模板</label><textarea class="textarea" name="title_template">${esc(profile.title_template || "")}</textarea></div><div class="form-actions"><button class="button button-primary" type="submit">${icon("save")} 保存频道资料</button></div></form>`;
   }
   function channelInitializationReadiness(readiness) {
     if (!readiness) return "";
@@ -1372,10 +1376,15 @@
   }
 
   async function loadChannelScheduling(channelId) {
-    const [slots, playlists] = await Promise.all([api(`/channels/${channelId}/publish-slots`), api(`/channels/${channelId}/playlists`)]);
+    const [slots, playlists, config] = await Promise.all([api(`/channels/${channelId}/publish-slots`), api(`/channels/${channelId}/playlists`), api(`/schedule-planning/defaults${query({channel_id:channelId})}`)]);
     const slot = el("scheduleSlot"), playlist = el("schedulePlaylist");
     slot.disabled = false; slot.innerHTML = `<option value="">选择档位</option>${slots.filter(x => x.status === "active").map(x => `<option value="${x.id}">${x.slot_type === "main" ? "主档" : "辅档"} ${String(x.local_time).slice(0, 5)} · ${esc(x.timezone)}</option>`).join("")}`;
-    playlist.disabled = false; playlist.innerHTML = `<option value="">不指定</option>${playlists.filter(x => x.status === "active").map(x => `<option value="${x.id}">${esc(x.local_name)}</option>`).join("")}`;
+    const launchId = config?.launch_playlist_id;
+    const options = playlists.filter(item => item.status === "active" && (!launchId || item.id === launchId));
+    playlist.disabled = false;
+    playlist.required = Boolean(launchId);
+    playlist.innerHTML = (launchId ? (options.length ? "" : '<option value="">起号播放列表不可用</option>') : '<option value="">不指定</option>')
+      + options.map(item => `<option value="${esc(item.id)}">${esc(item.local_name)}</option>`).join("");
   }
 
   async function showTasks() {
@@ -3911,6 +3920,7 @@
       if (form.id === "channelHubForm") {
         const channelId = data.channel_id; delete data.channel_id;
         for (const key of ["chinese_meaning", "default_genre", "drama_type", "description", "positioning", "avatar_prompt", "banner_prompt", "popup_scheme", "title_template", "fixed_symbol"]) data[key] = data[key].trim() || null;
+        if ("launch_playlist_id" in data) data.launch_playlist_id = data.launch_playlist_id || null;
         state.channelDetail = await api(`/channels/${channelId}/hub`, { method: "PUT", body: JSON.stringify(data) });
         notify("频道资料已保存"); await showChannelDetail(channelId, state.channelDetailTab);
       }

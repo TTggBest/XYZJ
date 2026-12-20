@@ -859,6 +859,14 @@ def create_schedule(session: Session, channel_id: str, payload: ScheduleCreate) 
     slot = require_tenant_entity(session, ChannelPublishSlot, payload.publish_slot_id)
     if slot.channel_id != channel_id or slot.status != "active":
         raise ConflictError("发布时间档位无效或不属于当前频道")
+    if channel.launch_playlist_id:
+        from zhiju.services.schedule_planning import available_playlists
+
+        if payload.playlist_id and payload.playlist_id != channel.launch_playlist_id:
+            raise ConflictError("起号期只能选择频道固定播放列表")
+        if not available_playlists(session, channel.id, playlist_id=channel.launch_playlist_id, lock=True):
+            raise ConflictError("起号播放列表已失效或不属于当前频道")
+        payload = payload.model_copy(update={"playlist_id": channel.launch_playlist_id})
     if payload.playlist_id:
         playlist = require_tenant_entity(session, ChannelPlaylist, payload.playlist_id)
         if playlist.channel_id != channel_id or playlist.status not in {"draft", "active"}:

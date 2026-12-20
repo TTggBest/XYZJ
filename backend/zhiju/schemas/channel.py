@@ -35,6 +35,7 @@ class ChannelProfileRead(ChannelProfileUpsert):
 class ChannelHubUpdate(BaseModel):
     chinese_meaning: str | None = Field(default=None, max_length=255)
     default_genre: str | None = Field(default=None, max_length=120)
+    launch_playlist_id: str | None = Field(default=None, max_length=36)
     drama_type: str | None = Field(default=None, max_length=80)
     description: str | None = None
     positioning: str | None = None

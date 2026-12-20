@@ -500,7 +500,13 @@ def update_channel_hub(
         if drama_type is None:
             raise ValueError("请选择启用中的短剧类型")
 
-    for field in ("chinese_meaning", "default_genre", "drama_type"):
+    if values.get("launch_playlist_id"):
+        from zhiju.services.schedule_planning import available_playlists
+
+        if not available_playlists(session, channel.id, playlist_id=values["launch_playlist_id"], lock=True):
+            raise ValueError("起号播放列表必须是当前频道已启用且地址有效的列表")
+
+    for field in ("chinese_meaning", "default_genre", "drama_type", "launch_playlist_id"):
         if field in values:
             setattr(channel, field, values.pop(field))
 

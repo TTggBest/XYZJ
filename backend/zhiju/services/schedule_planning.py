@@ -92,9 +92,14 @@ def language_code(aliases, value):
     return aliases.get(key,key)
 
 
-def planning_defaults(session):
+def planning_defaults(session, channel_id=None):
     setting=session.scalar(select(V14Setting))
-    return {'drama_kind':setting.payload.get('default_schedule_drama_kind','ai_live_action') if setting else 'ai_live_action'}
+    defaults = {'drama_kind':setting.payload.get('default_schedule_drama_kind','ai_live_action') if setting else 'ai_live_action'}
+    if channel_id:
+        channel = require_tenant_entity(session, Channel, channel_id)
+        if channel.launch_playlist_id:
+            defaults['launch_playlist_id'] = channel.launch_playlist_id
+    return defaults
 
 
 def candidate_pool(session,channel,drama_kind=None):
@@ -209,10 +214,12 @@ def analysis_topics(guidance, youtube_channel_id):
     return {kind: list(dict.fromkeys(item.strip() for item in items)) for kind, items in topics.items()}
 
 
-def available_playlists(session, channel_id, *, lock=False):
+def available_playlists(session, channel_id, *, playlist_id=None, lock=False):
     query = select(ChannelPlaylist).where(ChannelPlaylist.channel_id == channel_id,
         ChannelPlaylist.status == 'active', ChannelPlaylist.youtube_playlist_id.is_not(None),
         ChannelPlaylist.url.is_not(None)).order_by(ChannelPlaylist.sort_order, ChannelPlaylist.id)
+    if playlist_id:
+        query = query.where(ChannelPlaylist.id == playlist_id)
     if lock:
         query = query.with_for_update()
     from zhiju.services.feishu_sync import youtube_playlist_id_from_url
@@ -223,6 +230,20 @@ def available_playlists(session, channel_id, *, lock=False):
         if p.youtube_playlist_id and urlsplit(p.url).scheme == 'https' and urlsplit(p.url).hostname in {'youtube.com', 'www.youtube.com', 'studio.youtube.com'}
         and youtube_playlist_id_from_url(p.url) == p.youtube_playlist_id
     ]
+
+
+def check_launch_playlist(session, channel, snapshot, selected):
+    playlist_id = channel.launch_playlist_id
+    if snapshot.get('launch_playlist_id') != playlist_id:
+        raise ConflictError('起号播放列表绑定已变更，请重新生成预览')
+    if not playlist_id:
+        return
+    current = available_playlists(session, channel.id, playlist_id=playlist_id, lock=True)
+    frozen = snapshot['playlists'][0]
+    if not current or (current[0]['youtube_playlist_id'], current[0]['url']) != (frozen['youtube_playlist_id'], frozen['url']):
+        raise ConflictError('起号播放列表已失效或地址已变更，请重新生成预览')
+    if any(row.get('playlist_id') != playlist_id for row in selected):
+        raise ConflictError('起号期只能选择频道固定播放列表')
 
 
 def create_plan(session,channel_id,start_date,end_date,daily_count,slot_topics=None,*,executor_protocol=None,drama_kind=None):
@@ -257,13 +278,15 @@ def create_plan(session,channel_id,start_date,end_date,daily_count,slot_topics=N
         if guidance['dna_id'] and not uses_v2:
             dna = require_tenant_entity(session, ChannelDnaVersion, guidance['dna_id'])
             guidance['secondary_genre'] = dna.secondary_genre or guidance.get('secondary_genre')
+    if channel.launch_playlist_id and not uses_reference:
+        raise ConflictError('起号播放列表绑定需要支持指定播放列表的排期规则，请切换排期规则后重试')
     if uses_reference:
         reference = channel_guidance.applied_reference(session, channel_guidance.active_dna(session, channel_id))
         if not reference:
             raise ConflictError('请先应用包含八栏运营参考的频道分析；仍可手动排期')
-        playlists = available_playlists(session, channel_id)
+        playlists = available_playlists(session, channel_id, playlist_id=channel.launch_playlist_id)
         if not playlists:
-            raise ConflictError('当前频道没有可用播放列表，请在频道运营配置中补齐')
+            raise ConflictError('起号播放列表已失效或不属于当前频道' if channel.launch_playlist_id else '当前频道没有可用播放列表，请在频道运营配置中补齐')
         topics = {kind: reference['sections']['topics'][kind] for kind in ('primary', 'secondary')}
     else:
         topics = analysis_topics(guidance, channel.youtube_channel_id) if uses_v2 else None
@@ -299,6 +322,8 @@ def create_plan(session,channel_id,start_date,end_date,daily_count,slot_topics=N
         snapshot.update(operating_reference=reference, playlists=playlists, batch=batch,
                         batch_window={'first': first.isoformat(), 'last': last.isoformat()},
                         batch_blocked=[] if uses_sequence else blocked)
+    if channel.launch_playlist_id:
+        snapshot['launch_playlist_id'] = channel.launch_playlist_id
     if uses_continuity:
         snapshot['selection_method'] = SEQUENCE_METHOD if uses_sequence else 'audience-continuity-v1'
     plan=ChannelSchedulePlan(channel_id=channel_id,host_id=setting.payload['host_id'],input_snapshot=snapshot)
@@ -377,7 +402,10 @@ def submit_result(session,plan_id,claim_id,*,result=None,error=None):
     if error:
         row.error=str(error)[:4000];row.status='failed'
     else:
-        row.result=validate_result(row,result);row.status='ready';row.error=None
+        checked = validate_result(row,result)
+        channel = operations._active_channel(session, row.channel_id, lock=True)
+        check_launch_playlist(session, channel, row.input_snapshot, [item for item in checked['rows'] if item['drama_id']])
+        row.result=checked;row.status='ready';row.error=None
     session.commit();return row
 
 
@@ -442,6 +470,7 @@ def set_manual_preview(session, plan_id, selections):
     channel = operations._active_channel(session, plan.channel_id, lock=True)
     rows = validate_manual_preview(plan, selections)
     selected = [row for row in rows if row['drama_id']]
+    check_launch_playlist(session, channel, snapshot, selected)
     check_preview_availability(session, channel, snapshot, selected)
     if snapshot.get('batch'):
         available = {item['id'] for item in available_playlists(session, channel.id)}
@@ -484,6 +513,7 @@ def apply_plan(session,plan_id):
     rows = validate_manual_preview(row, manual) if manual else result['rows']
     selected = [entry for entry in rows if entry['drama_id']]
     if not selected:raise ConflictError('所有档位均缺少合格剧目，没有可保存的排期')
+    check_launch_playlist(session, channel, snapshot, selected)
     if batch:
         current_batch = schedule_batch.identity(language_code(language_aliases(session), channel.default_language),
                                                 channel, snapshot['targets'], snapshot['slots'], date_basis=snapshot.get('date_basis'))

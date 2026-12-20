@@ -57,6 +57,7 @@ class ChannelRead(BaseModel):
     default_language: str | None
     default_genre: str | None
     channel_type: str | None
+    launch_playlist_id: str | None = Field(default=None, max_length=36)
     drama_type: str | None
     application_success_date: date | None
     sort_order: int | None = None

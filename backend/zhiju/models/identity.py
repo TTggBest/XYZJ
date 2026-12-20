@@ -132,6 +132,7 @@ class Channel(TenantOwnedMixin, IdMixin, TimestampMixin, Base):
     default_language: Mapped[str | None] = mapped_column(String(20), comment="默认语言代码")
     default_genre: Mapped[str | None] = mapped_column(String(120), comment="默认题材")
     channel_type: Mapped[str | None] = mapped_column(String(120), comment="频道内容类型")
+    launch_playlist_id: Mapped[str | None] = mapped_column(String(36), comment="起号期固定播放列表")
     drama_type: Mapped[str | None] = mapped_column(String(60), comment="短剧受众类型")
     application_success_date: Mapped[date | None] = mapped_column(Date, comment="频道申请成功日期")
     sort_order: Mapped[int | None] = mapped_column(SmallInteger, comment="用户保存的统一频道顺序")

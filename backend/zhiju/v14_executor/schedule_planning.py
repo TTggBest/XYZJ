@@ -345,6 +345,9 @@ def reference_assessment(model, run, root, progress):
               '\n现有列表：' + encode(snapshot['playlists']))
     if snapshot.get('selection_method') == 'audience-sequence-v2':
         prompt += '\nreason概括人物关系、主动行动、破局方式、情绪和结局回报，供后续序列比较；不能只写符合题材。'
+    if snapshot.get('launch_playlist_id'):
+        prompt += ('\n本频道起号期只有一个固定播放列表。所有评估行的 playlist_id 都填写 '
+                   + snapshot['launch_playlist_id'] + '。仍按实际剧情独立判断题材与强匹配，不因固定列表改变判断。')
     judgments = []
     processed = 0
     for index, batch in enumerate(assessment_batches(snapshot['candidates'])):
