@@ -517,6 +517,11 @@ span.schedule-times { display: inline; color: inherit; font-size: inherit; font-
 .data-table tbody tr:last-child td { border-bottom: 0; }
 .data-table tbody tr:hover { background: #fafcfb; }
 .cell-main { display: block; max-width: 320px; font-weight: 650; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.schedule-drama-main { display: flex; align-items: baseline; gap: 8px; max-width: 320px; }
+.schedule-copy-name, .schedule-copy-title { padding: 0; border: 0; background: none; color: inherit; font: inherit; cursor: pointer; }
+.schedule-copy-name { min-width: 0; font-weight: 650; text-align: left; }
+.schedule-copy-title { flex: none; white-space: nowrap; color: var(--green-dark); font-size: 11px; }
+.schedule-copy-name:hover, .schedule-copy-title:hover { text-decoration: underline; }
 .cell-sub { display: block; margin-top: 3px; max-width: 360px; color: var(--muted); font-size: 11px; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 .cadence-slot-stack { display: grid; align-content: center; }
 .cadence-slot-item { min-height: 38px; display: flex; flex-direction: column; justify-content: center; }
