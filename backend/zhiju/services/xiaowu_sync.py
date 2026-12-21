@@ -17,6 +17,9 @@ from zhiju.services.feishu_sync import DRAMA_LANGUAGE_COLUMNS, video_id_from_url
 BINDING_HEADERS = ['*视频ID/Video ID', "*作品名称/Works's name", '*运作套餐/Operational Package', '发布语种/Publish language']
 CID_HEADERS = ['*视频ID/Video ID', '*频道ID/Channel ID', '视频标题/Video title',
                '*版权冲突方/Copyright claimant', '*短剧名/Series name']
+LEGACY_CID_HEADERS = ['填写方名称', '授权方', '片单名', '视频链接',
+                      '禁播方（如不是被xiaowu匹配，请务必在此列备注）', '授权证明']
+CID_AUTHORIZER = '杭州小五和她的兄弟们科技有限公司'
 CID_TEMPLATE = Path(__file__).with_name('templates') / 'copyright_issue_import.xlsx'
 VIDEO_ID = re.compile(r'[A-Za-z0-9_-]{11}')
 CHANNEL_ID = re.compile(r'UC[A-Za-z0-9_-]{22}')
@@ -131,13 +134,23 @@ def parse_cid(content, filename):
         except ValueError:
             video_id = ''
         result.append({
-            'file': filename, 'line': reader.line_num, 'video_id': video_id,
+            'file': filename, 'line': reader.line_num, 'video_id': video_id, 'video_link': link,
             'channel_id': text(row.get('频道ID')), 'video_title': text(row.get('视频标题')),
             'claimant': text(row.get('禁播方')), 'series': text(row.get('片单名')),
         })
     if not result:
         raise ValueError(f'{filename}：没有 CID 数据')
     return result
+
+
+def legacy_cid_preview(rows):
+    result = []
+    for row in rows:
+        original = [row['series'], row['video_link'], row['claimant']]
+        issues = [f'{label}为空' for label, value in zip(('片单名', '视频链接', '禁播方'), original) if not value]
+        result.append({'file': row['file'], 'line': row['line'],
+                       'values': ['', CID_AUTHORIZER, *original, ''], 'issues': issues})
+    return {'rows': result, 'issue_count': sum(bool(row['issues']) for row in result)}
 
 
 def match_cid(rows, context):
@@ -184,13 +197,18 @@ def match_cid(rows, context):
 
 
 def export_workbook(kind, rows):
-    if kind not in {'binding','cid'} or not rows:
+    generated_templates = {
+        'binding': ('视频绑定', BINDING_HEADERS, [24, 50, 28, 25]),
+        'cid-legacy': ('解CID', LEGACY_CID_HEADERS, [22, 58, 48, 62, 65, 25]),
+    }
+    if (kind != 'cid' and kind not in generated_templates) or not rows:
         raise ValueError('没有可导出的数据')
-    headers = BINDING_HEADERS if kind=='binding' else CID_HEADERS
-    book = Workbook() if kind == 'binding' else load_workbook(CID_TEMPLATE)
+    template = generated_templates.get(kind)
+    book = Workbook() if template else load_workbook(CID_TEMPLATE)
     sheet = book.active
-    if kind == 'binding':
-        sheet.title = '视频绑定'
+    headers = CID_HEADERS
+    if template:
+        sheet.title, headers, widths = template
         sheet.append(headers)
     for row in rows:
         values = [text(v) for v in row['values']]
@@ -201,20 +219,28 @@ def export_workbook(kind, rows):
             values[3] = XIAOWU_LANGUAGE_NAMES.get(values[3], values[3])
             if not all(values):
                 raise ValueError('视频ID、作品名称和发布语种不能为空')
+        elif kind == 'cid-legacy':
+            if not all(values[2:5]):
+                raise ValueError('片单名、视频链接和禁播方不能为空')
+            values = ['', CID_AUTHORIZER, *values[2:5], '']
         elif not (VIDEO_ID.fullmatch(values[0]) and CHANNEL_ID.fullmatch(values[1]) and values[3] and values[4]):
             raise ValueError('需要有效的视频ID、频道ID、版权冲突方和短剧名')
         sheet.append([value or None for value in values])
         for cell in sheet[sheet.max_row]:
             if cell.value is not None:
                 cell.data_type = 's'
-            if kind == 'binding':
+            if template:
                 cell.alignment = Alignment(vertical='center', wrap_text=True)
-    if kind == 'binding':
+        if kind == 'cid-legacy':
+            link = sheet.cell(sheet.max_row, 4)
+            link.hyperlink = values[3]
+            link.style = 'Hyperlink'
+    if template:
         for cell in sheet[1]:
             cell.font = Font(bold=True, color='FFFFFF')
             cell.fill = PatternFill('solid', fgColor='087F5B')
             cell.alignment = Alignment(vertical='center', wrap_text=True)
-        for i,width in enumerate([24,50,28,25],1):
+        for i,width in enumerate(widths, 1):
             sheet.column_dimensions[sheet.cell(1,i).column_letter].width = width
         sheet.row_dimensions[1].height = 34
         sheet.freeze_panes = 'A2'

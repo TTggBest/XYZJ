@@ -114,6 +114,40 @@ def test_preview_and_binary_export_http_entry(store):
     assert client.post('/api/v3/xiaowu-sync/preview/cid',files={'files':('bad.csv',b'wrong','text/csv')}).status_code==422
 
 
+def test_legacy_cid_export_preserves_original_rows_without_channel_mapping(store):
+    from fastapi.testclient import TestClient
+    from zhiju.app import create_app
+    from zhiju.auth_context import get_tenant_db
+
+    app = create_app()
+    def db():
+        with TenantSession(store, info={'tenant_id': 'tenant-a'}) as session:
+            yield session
+    app.dependency_overrides[get_tenant_db] = db
+    client = TestClient(app)
+    link = 'https://youtu.be/dQw4w9WgXcQ'
+    files = [
+        ('files', (name, f'片单名,视频链接,禁播方\n甲,{link},{claimant}\n'.encode(), 'text/csv'))
+        for name, claimant in [('one.csv', '机构甲'), ('two.csv', '机构乙')]
+    ]
+    preview = client.post('/api/v3/xiaowu-sync/preview/cid', files=files).json()
+    assert preview['issue_count'] == 2
+    legacy = preview['legacy']
+    assert legacy['issue_count'] == 0
+    output = client.post('/api/v3/xiaowu-sync/export', json={'kind': 'cid-legacy', 'rows': legacy['rows']})
+    assert output.status_code == 200, output.text
+    sheet = load_workbook(BytesIO(output.content)).active
+    assert sheet.title == '解CID'
+    assert list(sheet.values) == [
+        ('填写方名称', '授权方', '片单名', '视频链接', '禁播方（如不是被xiaowu匹配，请务必在此列备注）', '授权证明'),
+        (None, '杭州小五和她的兄弟们科技有限公司', '甲', link, '机构甲', None),
+        (None, '杭州小五和她的兄弟们科技有限公司', '甲', link, '机构乙', None),
+    ]
+    assert sheet['D2'].hyperlink.target == link and sheet.freeze_panes == 'A2'
+    legacy['rows'][0]['values'][4] = ''
+    assert client.post('/api/v3/xiaowu-sync/export', json={'kind': 'cid-legacy', 'rows': legacy['rows']}).status_code == 422
+
+
 @pytest.mark.parametrize(('stored','expected'), [('巴西葡萄牙语','葡萄牙语'),('印度尼西亚语','印尼语'),('法语','法语')])
 def test_xiaowu_language_names_in_preview_and_existing_export_rows(stored,expected):
     rows=[{'video_id':'v','channel_id':'UC','file':'a.xlsx','line':2}]
