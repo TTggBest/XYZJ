@@ -25,10 +25,13 @@ def preview(kind: Literal['binding','cid'], files: list[UploadFile] = File(...),
                 raise ValueError('视频绑定需要 XLSX，解 CID 需要 CSV')
             content=file.file.read()
             rows.extend(parse_binding(content,filename) if kind=='binding' else parse_cid(content,filename))
-        if kind == 'cid':
-            legacy['legacy'] = legacy_cid_preview(rows)
         context = binding_context(session, rows)
-        rows = match_binding(rows, context) if kind == 'binding' else match_cid(rows, context)
+        if kind == 'cid':
+            matched_rows = match_cid(rows, context)
+            legacy['legacy'] = legacy_cid_preview(rows, matched_rows)
+            rows = matched_rows
+        else:
+            rows = match_binding(rows, context)
     except ValueError as exc:
         raise HTTPException(422,str(exc)) from exc
     return {'kind':kind,'headers': BINDING_HEADERS if kind=='binding' else CID_HEADERS,'rows':rows,

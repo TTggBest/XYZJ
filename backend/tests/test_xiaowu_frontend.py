@@ -5,7 +5,7 @@ from pathlib import Path
 
 def test_upload_feedback_preview_and_download(tmp_path):
     source = (Path(__file__).resolve().parents[2] / 'assets/app.js').read_text()
-    snippet = source[source.index('  function showXiaowuSync()'):source.index('  const renderers =')]
+    snippet = source[source.index('  const cidFields ='):source.index('  const renderers =')]
     fixture = r'''
 const assert=require('node:assert/strict');
 const state={view:'xiaowuSync',xiaowuKind:'cid',xiaowuPreviews:{binding:null,cid:null},xiaowuFiles:{binding:[],cid:[]},xiaowuBusy:{binding:false,cid:false},xiaowuErrors:{binding:'',cid:''}};
@@ -14,6 +14,8 @@ const auth={capture:()=>1,isCurrent:()=>true};
 let copied='',messages=[];
 const copyText=async value=>{copied=value},notify=(...args)=>messages.push(args);
 const icon=()=>'',renderIcons=()=>{};
+let modal='';
+const openModal=(title,html)=>{modal=html},closeModal=()=>{modal=''};
 const esc=value=>String(value).replaceAll('<','&lt;');
 const table=(headers,rows)=>headers.join('|')+rows.join('');
 class FormData {constructor(){this.files=[]}append(key,file){this.files.push(file)}}
@@ -50,6 +52,39 @@ const setTimeout=callback=>callback();
  assert.match(root.innerHTML,/data-template="legacy" disabled> 下载旧版/);
  selectXiaowuFiles([one]);assert.equal(state.xiaowuPreviews.cid,null);
  const failing=uploadXiaowu({});rejectUpload(new Error('文件解析失败'));await failing;assert(!state.xiaowuBusy.cid);assert(root.innerHTML.includes('文件解析失败'));assert.equal(state.xiaowuFiles.cid.length,3);
+ state.xiaowuPreviews.cid={
+   kind:'cid',headers:cidFields.map(field=>field[2]),file_count:1,total:1,issue_count:1,
+   rows:[{file:'one.csv',line:2,values:['dQw4w9WgXcQ','UC'+'a'.repeat(22),'视频原题','机构甲',''],issues:['短剧名为空'],legacy_indices:[0]}],
+   legacy:{issue_count:1,rows:[{file:'one.csv',line:2,values:['','','','https://youtu.be/dQw4w9WgXcQ','机构甲',''],issues:['片单名为空']}]}
+ };
+ saveCidRecord({index:'0',series:'人工补齐'});
+ assert.equal(state.xiaowuPreviews.cid.issue_count,0);
+ assert.equal(state.xiaowuPreviews.cid.legacy.issue_count,0);
+ assert.equal(state.xiaowuPreviews.cid.rows[0].values[2],'视频原题');
+ assert.equal(state.xiaowuPreviews.cid.legacy.rows[0].values[2],'人工补齐');
+ assert.equal(state.xiaowuPreviews.cid.legacy.rows[0].values[3],'https://youtu.be/dQw4w9WgXcQ');
+ state.xiaowuPreviews.cid=null;showXiaowuSync();assert.match(root.innerHTML,/人工添加/);
+ openCidRecordEditor();assert.equal((modal.match(/class="input"/g)||[]).length,5);
+ const manual={video_id:'dQw4w9WgXcQ',channel_id:'UC'+'a'.repeat(22),video_title:'标题',claimant:'机构甲',series:'录入剧名'};
+ assert.throws(()=>saveCidRecord({...manual,video_id:'bad'}),/视频 ID/);
+ saveCidRecord(manual);saveCidRecord({...manual,claimant:'机构乙'});
+ const draft=state.xiaowuPreviews.cid;
+ assert.equal(draft.total,1);assert.equal(draft.legacy.rows.length,2);
+ assert.match(root.innerHTML,/人工添加/);
+ for (const [label,value] of [['视频 ID',manual.video_id],['频道 ID',manual.channel_id],['视频标题','标题'],['版权方','机构甲,机构乙'],['短剧名','录入剧名']]) {
+   assert.ok(root.innerHTML.includes('data-value="'+value+'" data-label="'+label+'"'));
+   await copyXiaowuValue({dataset:{label,value}});assert.equal(copied,value);
+ }
+ openCidRecordEditor(0);assert.equal((modal.match(/class="input"/g)||[]).length,1);
+ assert.match(modal,/name="series"/);
+ saveCidRecord({index:'0',series:'修正剧名'});
+ await downloadXiaowu(button);
+ assert.deepEqual(lastPayload.rows[0].values,[manual.video_id,manual.channel_id,'标题','机构甲,机构乙','修正剧名']);
+ await downloadXiaowu({dataset:{template:'legacy'}});
+ assert.deepEqual(lastPayload.rows.map(row=>row.values.slice(2,5)),[
+   ['修正剧名','https://www.youtube.com/watch?v=dQw4w9WgXcQ','机构甲'],
+   ['修正剧名','https://www.youtube.com/watch?v=dQw4w9WgXcQ','机构乙']
+ ]);
  state.xiaowuKind='binding';showXiaowuSync();assert(root.innerHTML.includes('accept=".xlsx"'));assert(!root.innerHTML.includes(' multiple'));
  selectXiaowuFiles([{name:'a.xlsx',size:1},{name:'b.xlsx',size:1}]);assert.equal(state.xiaowuFiles.binding.length,0);
  selectXiaowuFiles([{name:'a.xlsx',size:1}]);assert.equal(state.xiaowuFiles.binding.length,1);

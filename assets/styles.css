@@ -1128,6 +1128,8 @@ button.media-batch-status.is-incomplete:hover, .media-missing-status:hover { bor
 #xiaowuFeedback { margin:14px 0 0; font-size:13px; }
 .xiaowu-preview { border-top:1px solid var(--line); }
 .xiaowu-preview-summary { padding:20px 28px; display:flex; align-items:center; justify-content:space-between; gap:20px; }
+.xiaowu-cell-copy { padding: 0; border: 0; background: none; color: inherit; font: inherit; text-align: left; overflow-wrap: anywhere; cursor: copy; }
+.xiaowu-cell-copy:hover { text-decoration: underline; }
 .xiaowu-export-actions { display:flex; flex-wrap:wrap; gap:8px; }
 .xiaowu-preview-summary h3 span { font-size:13px; font-weight:400; margin-left:8px; color:var(--muted); }
 .xiaowu-preview-summary p { margin:6px 0 0; font-size:13px; }

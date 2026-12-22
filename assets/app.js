@@ -2503,6 +2503,92 @@
     return `<form class="form-grid" id="credentialForm"><input type="hidden" name="account_id" value="${esc(accountId)}"><div class="field"><label>凭证类型</label><input class="input mono" name="credential_type" required placeholder="oauth / bot_token / api_key"></div><div class="field field-wide"><label>Secret 引用</label><input class="input mono" name="secret_reference" required placeholder="keychain://zhiju/feishu/main"></div><div class="form-actions"><button class="button button-secondary" type="button" data-close-modal>取消</button><button class="button button-primary" type="submit">保存引用</button></div></form>`;
   }
 
+  const cidFields = [
+    ["video_id", "视频 ID", "*视频ID/Video ID"],
+    ["channel_id", "频道 ID", "*频道ID/Channel ID"],
+    ["video_title", "视频标题", "视频标题/Video title"],
+    ["claimant", "版权方", "*版权冲突方/Copyright claimant"],
+    ["series", "短剧名", "*短剧名/Series name"],
+  ];
+  function cidPreviewCells(row, index, busy) {
+    return row.values.map((value, field) => {
+      const label = cidFields[field][1];
+      const copy = value ? `<button type="button" class="xiaowu-cell-copy" data-action="xiaowu-copy" data-value="${esc(value)}" data-label="${label}" title="复制${label}">${esc(value)}</button>` : "—";
+      const edit = field === 4 ? ` <button type="button" class="xiaowu-text-button" data-action="xiaowu-cid-edit" data-index="${index}" ${busy ? "disabled" : ""}>编辑</button>` : "";
+      return `<td>${copy}${edit}</td>`;
+    }).join("");
+  }
+  function openCidRecordEditor(index) {
+    if (state.xiaowuBusy.cid) return;
+    const row = index === undefined ? null : state.xiaowuPreviews.cid?.rows[index];
+    if (index !== undefined && !row) return;
+    const fields = row ? [cidFields[4]] : cidFields;
+    openModal(row ? "编辑短剧名" : "人工添加版权记录", `<form class="form-grid" id="xiaowuCidForm">
+      ${row ? `<input type="hidden" name="index" value="${index}">` : ""}
+      ${fields.map(([key, label]) => `<div class="field field-wide"><label for="xiaowuCid-${key}">${label}</label><input class="input" name="${key}" id="xiaowuCid-${key}" value="${row ? esc(row.values[4]) : ""}" ${key === "video_title" ? "" : "required"}></div>`).join("")}
+      <div class="form-actions"><button type="button" class="button button-secondary" data-close-modal>取消</button><button type="submit" class="button button-primary">${row ? "保存短剧名" : "添加到预览"}</button></div>
+    </form>`);
+  }
+  function saveCidRecord(data) {
+    if (state.xiaowuBusy.cid) return;
+    const series = data.series.trim();
+    if (!series) throw new Error("请填写短剧名");
+    const preview = state.xiaowuPreviews.cid || {
+      kind: "cid", file_count: 0, headers: cidFields.map(field => field[2]),
+      rows: [], legacy: { rows: [] },
+    };
+    if (data.index !== undefined) {
+      const row = preview.rows[Number(data.index)];
+      if (!row) return;
+      const matching = preview.rows.find(other => other !== row && other.values[0] === row.values[0] && !other.issues.length);
+      row.series = row.values[4] = series;
+      row.issues = row.issues.filter(issue => !["短剧名为空", "未找到唯一的剧库短剧名，请人工核对", "同一视频的频道 ID 或短剧名不一致"].includes(issue));
+      if (matching && (matching.values[1] !== row.values[1] || matching.values[4] !== series)) {
+        row.issues.push("同一视频的频道 ID 或短剧名不一致");
+      }
+      for (const index of row.legacy_indices) {
+        const legacy = preview.legacy.rows[index];
+        legacy.values[2] = series;
+        legacy.issues = legacy.issues.filter(issue => issue !== "片单名为空");
+      }
+      if (matching && !row.issues.length) {
+        const indices = [...matching.legacy_indices, ...row.legacy_indices].sort((a, b) => a - b);
+        matching.values[3] = [...new Set(indices.map(index => preview.legacy.rows[index].values[4]))].join(",");
+        matching.values[2] ||= row.values[2];
+        matching.legacy_indices = indices;
+        preview.rows.splice(Number(data.index), 1);
+      }
+    } else {
+      const values = cidFields.map(([key]) => String(data[key] || "").trim());
+      const [videoId, channelId, , claimant] = values;
+      if (!/^[A-Za-z0-9_-]{11}$/.test(videoId)) throw new Error("请填写有效的 11 位视频 ID");
+      if (!/^UC[A-Za-z0-9_-]{22}$/.test(channelId)) throw new Error("请填写有效的频道 ID");
+      if (!claimant) throw new Error("请填写版权方");
+      const existing = preview.rows.find(row => row.values[0] === videoId && !row.issues.length);
+      if (existing && (existing.values[1] !== channelId || existing.values[4] !== series)) {
+        throw new Error("同一视频的频道 ID 或短剧名与预览不一致");
+      }
+      const index = preview.legacy.rows.length;
+      const source = { file: "人工添加", issues: [] };
+      if (existing) {
+        const claims = existing.legacy_indices.map(i => preview.legacy.rows[i].values[4]);
+        if (!claims.includes(claimant)) existing.values[3] += "," + claimant;
+        existing.values[2] ||= values[2];
+        existing.legacy_indices.push(index);
+      } else {
+        preview.rows.push({ ...source, values, legacy_indices: [index] });
+      }
+      preview.legacy.rows.push({ ...source, values: ["", "", series, `https://www.youtube.com/watch?v=${videoId}`, claimant, ""] });
+    }
+    preview.total = preview.rows.length;
+    preview.issue_count = preview.rows.filter(row => row.issues.length).length;
+    preview.legacy.issue_count = preview.legacy.rows.filter(row => row.issues.length).length;
+    state.xiaowuPreviews.cid = preview;
+    closeModal();
+    showXiaowuSync();
+    notify(data.index === undefined ? "版权记录已添加" : "短剧名已保存");
+  }
+
   function showXiaowuSync() {
     const kind=state.xiaowuKind, binding=kind==='binding';
     const preview=state.xiaowuPreviews[kind], files=state.xiaowuFiles[kind], busy=state.xiaowuBusy[kind];
@@ -2512,8 +2598,9 @@
       return `<button type="button" class="button button-${isLegacy?'secondary':'primary'}" data-action="xiaowu-export" ${isLegacy?'data-template="legacy"':''} ${blocked?'disabled':''}>${icon('download')} ${label}</button>`;
     };
     const copyCards=[['合同编号','DM-2609LLJ153'],['公司名称','上海诣星智能科技有限公司']].map(([label,value])=>`<button type="button" class="xiaowu-copy-card" data-action="xiaowu-copy" data-value="${esc(value)}" data-label="${label}" aria-label="复制${label}：${esc(value)}"><span class="xiaowu-copy-label">${label}</span><strong>${esc(value)}</strong><span class="xiaowu-copy-hint">${icon('copy')} 点击复制</span></button>`).join('');
-    const body=preview ? `<div class="xiaowu-preview-summary"><div><h3>数据预览 <span>${preview.total} 条</span></h3><p class="${preview.issue_count?'xiaowu-error':'settings-muted'}">${preview.file_count} 个文件 · ${preview.issue_count ? `${preview.issue_count} 条需要核对，${binding?'暂不能导出':'暂不能下载剧老板版'}` : '全部通过，可以下载'}</p>${legacy?.issue_count ? `<p class="xiaowu-error">旧版有 ${legacy.issue_count} 条记录缺少片单名、视频链接或禁播方</p>` : ''}</div><div class="xiaowu-export-actions">${exportButton(binding?'下载 Excel':'下载剧老板版')}${legacy?exportButton('下载旧版',true):''}</div></div>${table(['来源',...preview.headers,'匹配 / 核对结果'],preview.rows.map(row=>`<tr><td>${esc(row.file)}<br><span class="settings-muted">第 ${row.line} 行</span></td>${row.values.map(value=>`<td>${esc(value)}</td>`).join('')}<td class="${row.issues.length?'xiaowu-error':''}">${esc(row.issues.length?row.issues.join('；'):(row.source || '已汇总'))}</td></tr>`),binding?1100:1500)}` : `<div class="xiaowu-preview-empty">${icon('table-2')}<div><strong>预览将在这里显示</strong><p>选择文件并${binding?'匹配':'汇总'}后，核对数据，再下载登记表。</p></div></div>`;
-    root.innerHTML=`<div class="page-stack xiaowu-workspace"><div class="xiaowu-reference">${copyCards}</div><section class="section"><header class="xiaowu-head"><div><h2>同步小五</h2><p>整理登记文件，核对后导出 Excel</p></div><span class="xiaowu-flow">上传文件 <span>→</span> 核对预览 <span>→</span> 下载表格</span></header><div class="xiaowu-tabs" role="tablist" aria-label="登记类型">${[['binding','视频绑定','file-check-2'],['cid','解 CID','files']].map(([key,label,glyph])=>`<button type="button" role="tab" aria-selected="${kind===key}" aria-controls="xiaowuPanel" id="xiaowuTab-${key}" class="xiaowu-tab ${kind===key?'is-active':''}" data-action="xiaowu-tab" data-kind="${key}">${icon(glyph)}${label}</button>`).join('')}</div><div id="xiaowuPanel" role="tabpanel" aria-labelledby="xiaowuTab-${kind}"><form id="xiaowuUploadForm" class="xiaowu-upload"><div class="xiaowu-upload-heading"><div><h3>${binding?'上传频道视频数据':'上传版权记录'}</h3><p>${binding?'按视频 ID 匹配上架信息与排期中的剧名':'支持多个频道的 CSV，汇总为一张解 CID 登记表'}</p></div>${files.length?`<button type="button" class="xiaowu-text-button" data-action="xiaowu-clear" ${busy?'disabled':''}>清空文件</button>`:''}</div><label class="xiaowu-dropzone ${busy?'is-busy':''}" id="xiaowuDropzone">${icon('upload-cloud')}<strong>${files.length?(binding?'重新选择文件':'继续添加 CSV'):'点击选择文件，或拖放到此处'}</strong><span>${binding?'XLSX 格式 · 每次 1 个文件':'CSV 格式 · 支持多选和追加'}</span><input class="xiaowu-file-input" id="xiaowuFiles" type="file" name="files" aria-label="${binding?'选择视频数据 XLSX':'选择版权 CSV 文件'}" accept="${binding?'.xlsx':'.csv'}" ${binding?'':'multiple'} ${busy?'disabled':''}></label>${files.length?`<ul class="xiaowu-file-list">${files.map((file,index)=>`<li>${icon('file-spreadsheet')}<span title="${esc(file.name)}">${esc(file.name)}</span><small>${Math.max(1,Math.ceil(file.size/1024))} KB</small><button type="button" class="xiaowu-remove" aria-label="移除 ${esc(file.name)}" data-action="xiaowu-remove" data-index="${index}" ${busy?'disabled':''}>${icon('x')}</button></li>`).join('')}</ul>`:''}<div class="xiaowu-upload-footer"><p>${files.length?`已选择 ${files.length} 个文件`:'尚未选择文件'}</p><button class="button button-primary" type="submit" ${!files.length || busy?'disabled':''}>${icon(busy?'loader-circle':'arrow-right')}${busy?'正在处理…':(binding?'匹配并预览':'汇总并预览')}</button></div><p id="xiaowuFeedback" class="${state.xiaowuErrors[kind]?'xiaowu-error':''}" role="status" aria-live="polite">${esc(state.xiaowuErrors[kind] || (busy?'正在读取文件并处理，请稍候…':''))}</p><div class="xiaowu-rules">${icon('info')}<p>${binding?'运作套餐固定为“译制代运营”，发布语种取对应频道。匹配异常会标明来源行。':'按视频 ID 补齐频道信息。同一视频有多个版权冲突方时，用英文逗号合并。匹配异常会标明来源行。'}</p></div></form><div id="xiaowuPreview" class="xiaowu-preview">${body}</div></div></section></div>`;
+    const addCid = binding ? "" : `<button type="button" class="button button-secondary" data-action="xiaowu-cid-add" ${busy ? "disabled" : ""}>${icon("plus")} 人工添加</button>`;
+    const body=preview ? `<div class="xiaowu-preview-summary"><div><h3>数据预览 <span>${preview.total} 条</span></h3><p class="${preview.issue_count?'xiaowu-error':'settings-muted'}">${preview.file_count} 个文件 · ${preview.issue_count ? `${preview.issue_count} 条需要核对，${binding?'暂不能导出':'暂不能下载剧老板版'}` : '全部通过，可以下载'}</p>${!binding ? `<p class="settings-muted">点击字段复制。编辑与人工添加保存在当前预览，重新汇总会重置。</p>` : ""}${legacy?.issue_count ? `<p class="xiaowu-error">旧版有 ${legacy.issue_count} 条记录缺少片单名、视频链接或禁播方</p>` : ''}</div><div class="xiaowu-export-actions">${addCid}${exportButton(binding?'下载 Excel':'下载剧老板版')}${legacy?exportButton('下载旧版',true):''}</div></div>${table(['来源',...preview.headers,'匹配 / 核对结果'],preview.rows.map((row,index)=>`<tr><td>${esc(row.file)}${row.line ? `<br><span class="settings-muted">第 ${row.line} 行</span>` : ""}</td>${binding ? row.values.map(value=>`<td>${esc(value)}</td>`).join('') : cidPreviewCells(row,index,busy)}<td class="${row.issues.length?'xiaowu-error':''}">${esc(row.issues.length?row.issues.join('；'):(row.source || '已汇总'))}</td></tr>`),binding?1100:1500)}` : `<div class="xiaowu-preview-empty">${icon('table-2')}<div><strong>预览将在这里显示</strong><p>选择文件并${binding?'匹配':'汇总'}后，核对数据，再下载登记表。</p></div>${addCid}</div>`;
+    root.innerHTML=`<div class="page-stack xiaowu-workspace"><div class="xiaowu-reference">${copyCards}</div><section class="section"><header class="xiaowu-head"><div><h2>同步小五</h2><p>整理登记文件，核对后导出 Excel</p></div><span class="xiaowu-flow">上传文件 <span>→</span> 核对预览 <span>→</span> 下载表格</span></header><div class="xiaowu-tabs" role="tablist" aria-label="登记类型">${[['binding','视频绑定','file-check-2'],['cid','解 CID','files']].map(([key,label,glyph])=>`<button type="button" role="tab" aria-selected="${kind===key}" aria-controls="xiaowuPanel" id="xiaowuTab-${key}" class="xiaowu-tab ${kind===key?'is-active':''}" data-action="xiaowu-tab" data-kind="${key}">${icon(glyph)}${label}</button>`).join('')}</div><div id="xiaowuPanel" role="tabpanel" aria-labelledby="xiaowuTab-${kind}"><form id="xiaowuUploadForm" class="xiaowu-upload"><div class="xiaowu-upload-heading"><div><h3>${binding?'上传频道视频数据':'上传版权记录'}</h3><p>${binding?'按视频 ID 匹配上架信息与排期中的剧名':'支持多个频道的 CSV，汇总为一张解 CID 登记表'}</p></div>${files.length?`<button type="button" class="xiaowu-text-button" data-action="xiaowu-clear" ${busy?'disabled':''}>清空文件</button>`:''}</div><label class="xiaowu-dropzone ${busy?'is-busy':''}" id="xiaowuDropzone">${icon('upload-cloud')}<strong>${files.length?(binding?'重新选择文件':'继续添加 CSV'):'点击选择文件，或拖放到此处'}</strong><span>${binding?'XLSX 格式 · 每次 1 个文件':'CSV 格式 · 支持多选和追加'}</span><input class="xiaowu-file-input" id="xiaowuFiles" type="file" name="files" aria-label="${binding?'选择视频数据 XLSX':'选择版权 CSV 文件'}" accept="${binding?'.xlsx':'.csv'}" ${binding?'':'multiple'} ${busy?'disabled':''}></label>${files.length?`<ul class="xiaowu-file-list">${files.map((file,index)=>`<li>${icon('file-spreadsheet')}<span title="${esc(file.name)}">${esc(file.name)}</span><small>${Math.max(1,Math.ceil(file.size/1024))} KB</small><button type="button" class="xiaowu-remove" aria-label="移除 ${esc(file.name)}" data-action="xiaowu-remove" data-index="${index}" ${busy?'disabled':''}>${icon('x')}</button></li>`).join('')}</ul>`:''}<div class="xiaowu-upload-footer"><p>${files.length?`已选择 ${files.length} 个文件`:'尚未选择文件'}</p><button class="button button-primary" type="submit" ${!files.length || busy?'disabled':''}>${icon(busy?'loader-circle':'arrow-right')}${busy?'正在处理…':(binding?'匹配并预览':'汇总并预览')}</button></div><p id="xiaowuFeedback" class="${state.xiaowuErrors[kind]?'xiaowu-error':''}" role="status" aria-live="polite">${esc(state.xiaowuErrors[kind] || (busy?'正在读取文件并处理，请稍候…':''))}</p><div class="xiaowu-rules">${icon('info')}<p>${binding?'运作套餐固定为“译制代运营”，发布语种取对应频道。匹配异常会标明来源行。':'按视频 ID 查询所属频道和剧库短剧名。同一视频有多个版权冲突方时，用英文逗号合并。'}</p></div></form><div id="xiaowuPreview" class="xiaowu-preview">${body}</div></div></section></div>`;
     renderIcons();
   }
   function selectXiaowuFiles(incoming) {
@@ -2990,6 +3077,8 @@
           state.xiaowuPreviews[kind]=null;state.xiaowuErrors[kind]='';showXiaowuSync();
         }
       }
+      else if (action === "xiaowu-cid-add") openCidRecordEditor();
+      else if (action === "xiaowu-cid-edit") openCidRecordEditor(Number(button.dataset.index));
       else if (action === "xiaowu-export") await downloadXiaowu(button);
       else if (action === "go-skills") await loadView("skills");
       else if (action === "add-channel-drama-type") openModal("新增短剧类型", channelDramaTypeForm());
@@ -3779,6 +3868,10 @@
     if (["loginForm", "tenantSwitchForm"].includes(event.target.id)) return;
     if (!auth.current()) { event.preventDefault(); return; }
     event.preventDefault(); const expectedRevision = auth.capture(); const form = event.target; const data = formData(form);
+    if (form.id === "xiaowuCidForm") {
+      try { saveCidRecord(data); } catch (error) { notify(error.message, true); }
+      return;
+    }
     if (form.id === "xiaowuUploadForm") { await uploadXiaowu(form); return; }
     if (form.id === "channelOrderForm") {
       if (form.dataset.busy === "true") return;

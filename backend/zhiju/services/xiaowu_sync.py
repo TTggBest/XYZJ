@@ -82,7 +82,8 @@ def binding_context(session, rows):
             continue
         linked_channels = {m.channel_id for m in matches}
         channel = channels.get(next(iter(linked_channels))) if len(linked_channels)==1 else None
-        names = sorted({titles[m.drama_id] for m in matches if m.drama_id in titles})
+        matched_drama_ids = {m.drama_id for m in matches if m.drama_id in titles}
+        names = sorted(titles[drama_id] for drama_id in matched_drama_ids)
         result[vid] = {'channel': channel.youtube_channel_id if channel else '',
                        'titles':names, 'video_title':matched_videos[0].title if matched_videos else '',
                        'language': languages.get(channel.default_language, '') if channel else '',
@@ -143,10 +144,15 @@ def parse_cid(content, filename):
     return result
 
 
-def legacy_cid_preview(rows):
+def legacy_cid_preview(rows, matched_rows):
+    series_by_index = {
+        index: row['values'][4]
+        for row in matched_rows
+        for index in row['legacy_indices']
+    }
     result = []
-    for row in rows:
-        original = [row['series'], row['video_link'], row['claimant']]
+    for index, row in enumerate(rows):
+        original = [series_by_index[index], row['video_link'], row['claimant']]
         issues = [f'{label}为空' for label, value in zip(('片单名', '视频链接', '禁播方'), original) if not value]
         result.append({'file': row['file'], 'line': row['line'],
                        'values': ['', CID_AUTHORIZER, *original, ''], 'issues': issues})
@@ -156,12 +162,16 @@ def legacy_cid_preview(rows):
 def match_cid(rows, context):
     result = []
     by_video = {}
-    for row in rows:
+    for source_index, row in enumerate(rows):
         video_id = row['video_id']
         match = context.get(video_id)
         channel = row['channel_id'] or (match['channel'] if match else '')
         title = row['video_title'] or (match.get('video_title', '') if match else '')
-        claimant, series = row['claimant'], row['series']
+        claimant = row['claimant']
+        series = ''
+        matched_titles = match['titles'] if match and channel and channel == match['channel'] else []
+        if len(matched_titles) == 1:
+            series = matched_titles[0]
         issues = []
         if not VIDEO_ID.fullmatch(video_id):
             issues.append('视频链接中没有有效的 YouTube 视频 ID')
@@ -172,9 +182,9 @@ def match_cid(rows, context):
         if not claimant:
             issues.append('版权冲突方为空')
         if not series:
-            issues.append('短剧名为空')
+            issues.append('未找到唯一的剧库短剧名，请人工核对')
 
-        preview = {**row, 'values': [video_id, channel, title, claimant, series], 'issues': issues}
+        preview = {**row, 'series': series, 'source': '已匹配剧库' if series else '', 'values': [video_id, channel, title, claimant, series], 'issues': issues, 'legacy_indices': [source_index]}
         if issues:
             result.append(preview)
             continue
@@ -188,6 +198,7 @@ def match_cid(rows, context):
             preview['issues'].append('同一视频的频道 ID 或短剧名不一致')
             result.append(preview)
             continue
+        existing['legacy_indices'].append(source_index)
         if claimant not in claimants:
             claimants.append(claimant)
             existing['values'][3] = ','.join(claimants)
