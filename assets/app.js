@@ -1743,7 +1743,7 @@
     : Promise.resolve();
   function packageImageDirectoryButton() {
     return state.deployment === "cloud" && window.showDirectoryPicker
-      ? '<button class="button button-secondary button-small" type="button" data-action="set-package-image-directory" title="下载和清理共用此目录">设置图片目录</button>'
+      ? '<button class="button button-secondary button-small" type="button" data-action="set-package-image-directory" title="下载和清理共用此目录">设置图片目录</button> <button class="button button-secondary button-small" type="button" data-action="migrate-package-image-records">迁移旧下载记录</button>'
       : "";
   }
   async function choosePackageImageDirectory() {
@@ -3788,6 +3788,22 @@
         }
       }
       else if (action === "set-package-image-directory") await choosePackageImageDirectory();
+      else if (action === "migrate-package-image-records") {
+        const revision = auth.capture();
+        const directory = await getPackageImageDirectory();
+        button.disabled = true;
+        try {
+          const result = await navigator.locks.request("zhiju-package-images", () => {
+            if (auth.isCurrent(revision)) return packageImages.migrateLegacyRecords(window.indexedDB, directory);
+          });
+          if (result && auth.isCurrent(revision)) {
+            const { migrated, skipped } = result;
+            notify(migrated || skipped
+              ? `已迁移并清除 ${migrated} 个旧记录${skipped ? `，保留 ${skipped} 个无法迁移的记录` : ""}。图片已保留。`
+              : "没有旧下载记录需要迁移");
+          }
+        } finally { button.disabled = false; }
+      }
       else if (action === "clear-package-images") {
         const revision = auth.capture();
         button.disabled = true;

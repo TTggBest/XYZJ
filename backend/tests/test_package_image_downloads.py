@@ -48,6 +48,7 @@ function directory() {
                 files.set(name, {});
             }
             return {
+                kind: "file",
                 async getFile() { return files.get(name); },
                 async createWritable() {
                     let data;
@@ -68,7 +69,14 @@ function directory() {
             }
             return folders.get(name);
         },
-        async removeEntry(name) { files.delete(name); },
+        async *entries() {
+            for (const name of files.keys()) yield [name, await this.getFileHandle(name)];
+            for (const [name, child] of folders) yield [name, child];
+        },
+        async removeEntry(name) {
+            files.delete(name);
+            folders.delete(name);
+        },
     };
 }
 const folder = directory();
@@ -95,17 +103,24 @@ assert.ok(await folder.getFileHandle(anotherDay));
 assert.ok(await folder.getFileHandle('02_标题1_16x9_logo.jpg'));
 assert.equal(await downloads.clear(indexedDB, folder, 'package-a', () => true), 0);
 await assert.rejects(folder.getDirectoryHandle('下载记录'), { name: 'NotFoundError' });
-const legacy = await folder.getDirectoryHandle('下载记录', { create: true });
+const oldFolder = await folder.getDirectoryHandle('智矩运营包', { create: true });
+const legacy = await oldFolder.getDirectoryHandle('下载记录', { create: true });
+const oldKey = '4dc5886d-eabc-4567-abcd-abcde161b326';
 const oldName = 'legacy.png';
-const oldImage = await folder.getFileHandle(oldName, { create: true });
-await (await oldImage.createWritable()).write(blob);
+const oldImage = await oldFolder.getFileHandle(oldName, { create: true });
+const oldImageStream = await oldImage.createWritable();
+await oldImageStream.write(blob);
+await oldImageStream.close();
 const oldFile = await oldImage.getFile();
-const oldRecord = await legacy.getFileHandle('old-package.json', { create: true });
+const oldRecord = await legacy.getFileHandle(oldKey + '.json', { create: true });
 const legacyStream = await oldRecord.createWritable();
 await legacyStream.write(JSON.stringify({
     old: { name: oldName, size: oldFile.size, lastModified: oldFile.lastModified },
 }));
 await legacyStream.close();
-assert.equal(await downloads.clear(indexedDB, folder, 'old-package', () => true), 1);
-await assert.rejects(folder.getFileHandle(oldName), { name: 'NotFoundError' });
+assert.deepEqual(await downloads.migrateLegacyRecords(indexedDB, folder), { migrated: 1, skipped: 0 });
+await assert.rejects(oldFolder.getDirectoryHandle('下载记录'), { name: 'NotFoundError' });
+assert.ok(await oldFolder.getFileHandle(oldName));
+assert.equal(await downloads.clear(indexedDB, folder, oldKey, count => count === 1), 1);
+await assert.rejects(oldFolder.getFileHandle(oldName), { name: 'NotFoundError' });
 ''')
