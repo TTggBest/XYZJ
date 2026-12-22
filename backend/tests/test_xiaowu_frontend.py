@@ -14,16 +14,19 @@ const auth={capture:()=>1,isCurrent:()=>true};
 let copied='',messages=[];
 const copyText=async value=>{copied=value},notify=(...args)=>messages.push(args);
 const icon=()=>'',renderIcons=()=>{};
-let modal='';
+let modal='', modalGeneration=0;
 const openModal=(title,html)=>{modal=html},closeModal=()=>{modal=''};
 const esc=value=>String(value).replaceAll('<','&lt;');
 const table=(headers,rows)=>headers.join('|')+rows.join('');
 class FormData {constructor(){this.files=[]}append(key,file){this.files.push(file)}}
 let resolveUpload,rejectUpload,requestCount=0,lastPayload;
-const api=async(path,options)=>{requestCount++;if(path.includes('/preview/')){lastPayload=options.body;return new Promise((resolve,reject)=>{resolveUpload=resolve;rejectUpload=reject})}lastPayload=JSON.parse(options.body);return {blob:{}}};
+const api=async(path,options)=>{requestCount++;if(path==='/channels/overview')return [
+ {channel_id:'pembe',youtube_channel_id:'UC'+'a'.repeat(22),display_name:'Pembe Yemin',default_language:'tr'},
+ {channel_id:'other',youtube_channel_id:'UC'+'b'.repeat(22),display_name:'Other Channel',default_language:'en'}
+];if(path.includes('/preview/')){lastPayload=options.body;return new Promise((resolve,reject)=>{resolveUpload=resolve;rejectUpload=reject})}lastPayload=JSON.parse(options.body);return {blob:{}}};
 let downloaded='';
 const document={body:{appendChild(){}},createElement:()=>({click(){downloaded=this.download},remove(){}})};
-const URL={createObjectURL:()=> 'blob:test',revokeObjectURL(){}};
+class URL extends globalThis.URL {static createObjectURL(){return 'blob:test'} static revokeObjectURL(){}}
 const setTimeout=callback=>callback();
 (async()=>{
  showXiaowuSync();assert(root.innerHTML.includes('multiple'));assert(root.innerHTML.includes('DM-2609LLJ153'));assert(root.innerHTML.includes('上海诣星智能科技有限公司'));
@@ -64,26 +67,35 @@ const setTimeout=callback=>callback();
  assert.equal(state.xiaowuPreviews.cid.legacy.rows[0].values[2],'人工补齐');
  assert.equal(state.xiaowuPreviews.cid.legacy.rows[0].values[3],'https://youtu.be/dQw4w9WgXcQ');
  state.xiaowuPreviews.cid=null;showXiaowuSync();assert.match(root.innerHTML,/人工添加/);
- openCidRecordEditor();assert.equal((modal.match(/class="input"/g)||[]).length,5);
- const manual={video_id:'dQw4w9WgXcQ',channel_id:'UC'+'a'.repeat(22),video_title:'标题',claimant:'机构甲',series:'录入剧名'};
- assert.throws(()=>saveCidRecord({...manual,video_id:'bad'}),/视频 ID/);
+ await openCidRecordEditor();
+ assert.match(modal,/name="video_link"/);
+ assert.match(modal,/<select[^>]+name="channel_key"/);
+ assert.doesNotMatch(modal,/name="(?:video_id|channel_id)"/);
+ assert.match(modal,/Pembe Yemin/);assert.match(modal,/Other Channel/);
+ const filtered=cidChannelOptions(cidEditorChannels,'pemb','pembe');
+ assert.match(filtered,/value="pembe" selected/);assert.doesNotMatch(filtered,/Other Channel/);
+ const videoId='dQw4w9WgXcQ', channelId='UC'+'a'.repeat(22);
+ const manual={video_link:'https://youtu.be/'+videoId+'?si=sample',channel_key:'pembe',video_title:'标题',claimant:'机构甲',series:'录入剧名'};
+ for(const url of [manual.video_link,'https://www.youtube.com/watch?v='+videoId,'youtube.com/shorts/'+videoId,'https://www.youtube.com/live/'+videoId,'https://www.youtube-nocookie.com/embed/'+videoId])assert.equal(cidVideoId(url),videoId);
+ assert.throws(()=>saveCidRecord({...manual,video_link:'https://fake-youtube.com/watch?v='+videoId}),/视频链接/);
+ assert.throws(()=>saveCidRecord({...manual,channel_key:'missing'}),/选择频道/);
  saveCidRecord(manual);saveCidRecord({...manual,claimant:'机构乙'});
  const draft=state.xiaowuPreviews.cid;
  assert.equal(draft.total,1);assert.equal(draft.legacy.rows.length,2);
  assert.match(root.innerHTML,/人工添加/);
- for (const [label,value] of [['视频 ID',manual.video_id],['频道 ID',manual.channel_id],['视频标题','标题'],['版权方','机构甲,机构乙'],['短剧名','录入剧名']]) {
+ for (const [label,value] of [['视频 ID',videoId],['频道 ID',channelId],['视频标题','标题'],['版权方','机构甲,机构乙'],['短剧名','录入剧名']]) {
    assert.ok(root.innerHTML.includes('data-value="'+value+'" data-label="'+label+'"'));
    await copyXiaowuValue({dataset:{label,value}});assert.equal(copied,value);
  }
- openCidRecordEditor(0);assert.equal((modal.match(/class="input"/g)||[]).length,1);
+ await openCidRecordEditor(0);assert.equal((modal.match(/class="input"/g)||[]).length,1);
  assert.match(modal,/name="series"/);
  saveCidRecord({index:'0',series:'修正剧名'});
  await downloadXiaowu(button);
- assert.deepEqual(lastPayload.rows[0].values,[manual.video_id,manual.channel_id,'标题','机构甲,机构乙','修正剧名']);
+ assert.deepEqual(lastPayload.rows[0].values,[videoId,channelId,'标题','机构甲,机构乙','修正剧名']);
  await downloadXiaowu({dataset:{template:'legacy'}});
  assert.deepEqual(lastPayload.rows.map(row=>row.values.slice(2,5)),[
-   ['修正剧名','https://www.youtube.com/watch?v=dQw4w9WgXcQ','机构甲'],
-   ['修正剧名','https://www.youtube.com/watch?v=dQw4w9WgXcQ','机构乙']
+   ['修正剧名',manual.video_link,'机构甲'],
+   ['修正剧名',manual.video_link,'机构乙']
  ]);
  state.xiaowuKind='binding';showXiaowuSync();assert(root.innerHTML.includes('accept=".xlsx"'));assert(!root.innerHTML.includes(' multiple'));
  selectXiaowuFiles([{name:'a.xlsx',size:1},{name:'b.xlsx',size:1}]);assert.equal(state.xiaowuFiles.binding.length,0);

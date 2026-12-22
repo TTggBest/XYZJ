@@ -2518,13 +2518,52 @@
       return `<td>${copy}${edit}</td>`;
     }).join("");
   }
-  function openCidRecordEditor(index) {
+  let cidEditorChannels = [];
+  function cidVideoId(link) {
+    const url = new URL(link.includes("://") ? link : `https://${link}`);
+    if (!["http:", "https:"].includes(url.protocol) || url.username || url.password) return "";
+    const host = url.hostname.toLowerCase();
+    const [route, pathId] = url.pathname.split("/").filter(Boolean);
+    if (host === "youtu.be") return route || "";
+    if (!/(^|\.)(youtube\.com|youtube-nocookie\.com)$/.test(host)) return "";
+    if (url.pathname === "/watch") return url.searchParams.get("v") || "";
+    return ["shorts", "embed", "live"].includes(route) ? pathId || "" : "";
+  }
+  function cidChannelOptions(channels, search = "", selected = "") {
+    const query = search.trim().toLowerCase();
+    const visible = channels.filter(channel =>
+      [channel.display_name, channel.original_name, channel.operational_name, channel.default_language]
+        .some(value => value?.toLowerCase().includes(query))
+    );
+    const placeholder = visible.length ? "请选择频道" : "没有匹配的频道";
+    return `<option value="">${placeholder}</option>` + visible.map(channel =>
+      `<option value="${esc(channel.channel_id)}" ${channel.channel_id === selected ? "selected" : ""}>${esc(channel.display_name)}</option>`
+    ).join("");
+  }
+  async function openCidRecordEditor(index) {
     if (state.xiaowuBusy.cid) return;
     const row = index === undefined ? null : state.xiaowuPreviews.cid?.rows[index];
     if (index !== undefined && !row) return;
-    const fields = row ? [cidFields[4]] : cidFields;
+    if (!row) {
+      const revision = auth.capture(), generation = modalGeneration;
+      const channels = await api("/channels/overview", { expectedRevision: revision });
+      if (!auth.isCurrent(revision) || generation !== modalGeneration ||
+          state.view !== "xiaowuSync" || state.xiaowuKind !== "cid" || state.xiaowuBusy.cid) return;
+      cidEditorChannels = channels.filter(channel => /^UC[A-Za-z0-9_-]{22}$/.test(channel.youtube_channel_id));
+    }
+    const fields = row ? [cidFields[4]] : cidFields.slice(2);
+    const sourceFields = row ? `<input type="hidden" name="index" value="${index}">` : `
+      <div class="field field-wide"><label for="xiaowuCid-video-link">视频链接</label>
+        <input class="input" name="video_link" id="xiaowuCid-video-link" inputmode="url" placeholder="粘贴 YouTube 视频链接" required>
+      </div>
+      <div class="field field-wide"><label for="xiaowuCid-channel-search">筛选频道</label>
+        <input class="input" id="xiaowuCid-channel-search" type="search" placeholder="输入频道名称">
+      </div>
+      <div class="field field-wide"><label for="xiaowuCid-channel">频道</label>
+        <select class="select" name="channel_key" id="xiaowuCid-channel" required>${cidChannelOptions(cidEditorChannels)}</select>
+      </div>`;
     openModal(row ? "编辑短剧名" : "人工添加版权记录", `<form class="form-grid" id="xiaowuCidForm">
-      ${row ? `<input type="hidden" name="index" value="${index}">` : ""}
+      ${sourceFields}
       ${fields.map(([key, label]) => `<div class="field field-wide"><label for="xiaowuCid-${key}">${label}</label><input class="input" name="${key}" id="xiaowuCid-${key}" value="${row ? esc(row.values[4]) : ""}" ${key === "video_title" ? "" : "required"}></div>`).join("")}
       <div class="form-actions"><button type="button" class="button button-secondary" data-close-modal>取消</button><button type="submit" class="button button-primary">${row ? "保存短剧名" : "添加到预览"}</button></div>
     </form>`);
@@ -2559,11 +2598,16 @@
         preview.rows.splice(Number(data.index), 1);
       }
     } else {
-      const values = cidFields.map(([key]) => String(data[key] || "").trim());
-      const [videoId, channelId, , claimant] = values;
-      if (!/^[A-Za-z0-9_-]{11}$/.test(videoId)) throw new Error("请填写有效的 11 位视频 ID");
-      if (!/^UC[A-Za-z0-9_-]{22}$/.test(channelId)) throw new Error("请填写有效的频道 ID");
+      const link = data.video_link.trim();
+      let videoId;
+      try { videoId = cidVideoId(link); } catch { videoId = ""; }
+      if (!/^[A-Za-z0-9_-]{11}$/.test(videoId)) throw new Error("请填写有效的 YouTube 视频链接");
+      const channel = cidEditorChannels.find(item => item.channel_id === data.channel_key);
+      if (!channel) throw new Error("请从列表中选择频道");
+      const channelId = channel.youtube_channel_id;
+      const videoTitle = data.video_title.trim(), claimant = data.claimant.trim();
       if (!claimant) throw new Error("请填写版权方");
+      const values = [videoId, channelId, videoTitle, claimant, series];
       const existing = preview.rows.find(row => row.values[0] === videoId && !row.issues.length);
       if (existing && (existing.values[1] !== channelId || existing.values[4] !== series)) {
         throw new Error("同一视频的频道 ID 或短剧名与预览不一致");
@@ -2578,7 +2622,7 @@
       } else {
         preview.rows.push({ ...source, values, legacy_indices: [index] });
       }
-      preview.legacy.rows.push({ ...source, values: ["", "", series, `https://www.youtube.com/watch?v=${videoId}`, claimant, ""] });
+      preview.legacy.rows.push({ ...source, values: ["", "", series, (link.includes("://") ? link : `https://${link}`), claimant, ""] });
     }
     preview.total = preview.rows.length;
     preview.issue_count = preview.rows.filter(row => row.issues.length).length;
@@ -3077,8 +3121,8 @@
           state.xiaowuPreviews[kind]=null;state.xiaowuErrors[kind]='';showXiaowuSync();
         }
       }
-      else if (action === "xiaowu-cid-add") openCidRecordEditor();
-      else if (action === "xiaowu-cid-edit") openCidRecordEditor(Number(button.dataset.index));
+      else if (action === "xiaowu-cid-add") await openCidRecordEditor();
+      else if (action === "xiaowu-cid-edit") await openCidRecordEditor(Number(button.dataset.index));
       else if (action === "xiaowu-export") await downloadXiaowu(button);
       else if (action === "go-skills") await loadView("skills");
       else if (action === "add-channel-drama-type") openModal("新增短剧类型", channelDramaTypeForm());
@@ -3856,6 +3900,10 @@
     if(type==='drop')selectXiaowuFiles(event.dataTransfer.files);
   });
   document.addEventListener("input", event => {
+    if (event.target.id === "xiaowuCid-channel-search") {
+      const select = el("xiaowuCid-channel");
+      select.innerHTML = cidChannelOptions(cidEditorChannels, event.target.value, select.value);
+    }
     if (event.target.id === "packageSearch") {
       state.packageSearch = event.target.value;
       resetPackageInspection();
