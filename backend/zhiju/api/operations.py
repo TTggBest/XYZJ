@@ -41,6 +41,7 @@ from zhiju.schemas.operations import (
     ScheduleStatusChange,
 )
 from zhiju.services.channel import NotFoundError
+from zhiju.services.day_status import calendar_status
 from zhiju.services.identity import ConflictError
 from zhiju.services.operations import (
     change_community_slot_status,
@@ -79,6 +80,19 @@ from zhiju.services.schedule_video import update_schedule_source_video
 
 
 router = APIRouter(prefix="/v3", tags=["operations"])
+
+
+@router.get("/calendar-status")
+def get_calendar_status(
+    kind: Literal["schedule", "workorder", "package"],
+    start: date,
+    end: date,
+    session: Session = Depends(get_tenant_db),
+) -> dict[str, str]:
+    if not 0 <= (end - start).days < 31 or end == date.max:
+        raise HTTPException(422, "请选择最多 31 天的日期范围")
+    return calendar_status(session, kind, start, end)
+
 
 
 def _raise(exc: Exception) -> HTTPException:

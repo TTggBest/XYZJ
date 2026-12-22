@@ -1164,6 +1164,70 @@
   function scheduleTaskCheckbox(item) {
     return `<td><input type="checkbox" class="schedule-task-check" value="${esc(item.schedule_id)}" aria-label="选择排期：${esc(item.chinese_title)}" ${canCreateScheduleTask(item) ? "" : "disabled"}></td>`;
   }
+  const calendarLabels = {
+    schedule: ["没有排期", "部分频道排期", "全部频道排期", "排期报错"],
+    workorder: ["没有工单", "工单未全部完成", "全部工单完成", "工单报错"],
+    package: ["没有运营包", "运营包未全部上传", "全部运营包已上传", "运营包报错"],
+  };
+  const calendarStates = ["empty", "partial", "complete", "error"];
+  function operationalDatePicker(kind, label, id) {
+    const widthClass = kind === "package" ? "package-filter-item package-filter-date" : "field";
+    return `<div class="${widthClass} day-picker">
+      <span class="day-picker-label">${label}</span>
+      <button type="button" class="input day-picker-trigger" id="${id}" data-action="day-calendar-open"
+              data-kind="${kind}" aria-expanded="false" aria-controls="dayStatusCalendar" aria-label="${label} ${state.date}">
+        ${state.date.replaceAll("-", "/")} ${icon("calendar-days")}
+      </button>
+      <div id="dayStatusCalendar" class="day-calendar" popover aria-label="${label}月历"></div>
+    </div>`;
+  }
+  async function showDayCalendar(panel, kind, month) {
+    panel.dataset.month = month;
+    const first = new Date(month + "-01T00:00:00");
+    const last = new Date(first.getFullYear(), first.getMonth() + 1, 0);
+    const monthText = `${first.getFullYear()}年${first.getMonth() + 1}月`;
+    const names = calendarLabels[kind];
+    const draw = (statuses, message) => {
+      panel.innerHTML = `<div class="day-calendar-header">
+        <button type="button" data-action="day-calendar-month" data-step="-1" aria-label="上个月">‹</button>
+        <strong>${monthText}</strong>
+        <button type="button" data-action="day-calendar-month" data-step="1" aria-label="下个月">›</button>
+      </div><div class="day-calendar-grid">
+        ${[..."日一二三四五六"].map(day => `<span aria-hidden="true">${day}</span>`).join("")}
+        ${"<span></span>".repeat(first.getDay())}
+        ${Array.from({ length: last.getDate() }, (_, index) => {
+          const day = month + "-" + String(index + 1).padStart(2, "0");
+          const statusIndex = calendarStates.indexOf(statuses[day]);
+          const status = statusIndex >= 0 ? calendarStates[statusIndex] : "unknown";
+          const label = names[statusIndex] || "状态未知";
+          return `<button type="button" class="day-calendar-day is-${status}" data-action="day-calendar-select"
+                  data-date="${day}" aria-pressed="${day === state.date}" aria-label="${day} ${label}" title="${label}">${index + 1}</button>`;
+        }).join("")}
+      </div>
+      <div class="day-calendar-legend">${names.map((name, index) => `<span class="is-${calendarStates[index]}">${name}</span>`).join("")}</div>
+      <div class="day-calendar-footer"><span role="status">${message}</span><button type="button" data-action="day-calendar-select" data-date="${localDate()}">今天</button></div>`;
+    };
+    draw({}, "正在读取状态…");
+    const revision = auth.capture();
+    try {
+      const statuses = await api(`/calendar-status${query({ kind, start: month + "-01", end: localDate(last) })}`);
+      if (panel.isConnected && panel.dataset.month === month && auth.isCurrent(revision)) draw(statuses, "");
+    } catch {
+      if (panel.isConnected && panel.dataset.month === month && auth.isCurrent(revision)) draw({}, "状态读取失败，仍可选择日期");
+    }
+  }
+  async function openDayCalendar(button) {
+    const panel = el("dayStatusCalendar");
+    if (panel.matches(":popover-open")) { panel.hidePopover(); return; }
+    const { left, bottom } = button.getBoundingClientRect();
+    panel.style.left = `${Math.max(8, Math.min(left, window.innerWidth - 358))}px`;
+    panel.style.top = `${Math.max(8, Math.min(bottom + 4, window.innerHeight - 440))}px`;
+    panel.dataset.kind = button.dataset.kind;
+    panel.ontoggle = () => button.setAttribute("aria-expanded", String(panel.matches(":popover-open")));
+    panel.showPopover();
+    await showDayCalendar(panel, panel.dataset.kind, state.date.slice(0, 7));
+  }
+
   async function showSchedules() {
     const channels = await api("/channels/overview");
     if (!channels.some(channel => channel.channel_id === state.scheduleChannelId)) state.scheduleChannelId = channels[0]?.channel_id || "";
@@ -1194,7 +1258,7 @@
     }
     const rows = window.ZhijuOperationsPageData.sortChannelRecords(schedules, channels).map(item => `<tr>${scheduleTaskCheckbox(item)}${allDayMode ? `<td><span class="cell-main">${esc(item.channel_name)}</span><span class="cell-sub mono">${esc(item.youtube_channel_id)}</span></td>` : ""}<td>${scheduleDramaCell(item, channelsById.get(item.channel_id))}</td><td>${sourceVideoCell(item, "schedule")}</td><td>${esc(item.slot_type === "main" ? "主档" : "辅档")} ${String(item.slot_local_time).slice(0, 5)}</td><td>${fmt(item.planned_beijing_time)}</td><td>${esc(item.playlist_name || "—")}</td><td>${communityCountCell(item, "schedules")}</td><td>${tag(item.schedule_status)}</td><td><div class="row-actions">${item.task_id ? tag(item.task_status) : `<button class="button button-quiet button-small" data-action="create-task" data-id="${item.schedule_id}">生成工单</button>`}</div></td></tr>`);
     const channelFilter = allDayMode ? "" : `<div class="field"><label>频道</label><select class="select" id="scheduleChannelFilter" ${channels.length ? "" : "disabled"}>${channelOptions || `<option>暂无频道</option>`}</select></div>`;
-    const tools = `<div class="toolbar schedule-toolbar">${viewSwitch}${channelFilter}<div class="field"><label>排期日期</label><input class="input" type="date" id="scheduleDate" value="${date}"></div><div class="toolbar-spacer"></div>${commonActions}</div>`;
+    const tools = `<div class="toolbar schedule-toolbar">${viewSwitch}${channelFilter}${operationalDatePicker("schedule", "排期日期", "scheduleDate")}<div class="toolbar-spacer"></div>${commonActions}</div>`;
     const headers = [selectionHeader, ...(allDayMode ? ["频道"] : []), "剧目", "Video ID / 链接", "档位", "北京时间", "播放列表", "社群", "排期状态", "工单"];
     const title = allDayMode ? "全部频道当日排期" : "频道排期";
     const subtitle = allDayMode ? `${date} · ${schedules.length} 条安排 · 时间统一展示北京时间 · 排序：频道自定义顺序 → 计划发布时间` : `${esc(selectedChannel?.display_name || "尚未选择频道")} · ${schedules.length} 条当日安排 · 时间统一展示北京时间`;
@@ -1610,7 +1674,7 @@
       wakeable.some(item => item.execution_host_id === launcherHealth.host_id);
     const wakeButton = canRunV14() ? `<button class="button button-secondary" data-action="v14-wake-all" ${!wakeable.length || executorRunning ? "disabled" : ""}>${icon("play")} ${executorRunning ? "执行器运行中" : "一键唤醒"}</button>` : "";
     const rows = tasks.map((item, index) => { const launcherError = localExecutorError(launcherHealth, item.execution_host_id, item.execution_status); return `<tr><td class="serial-cell">${index + 1}</td><td><input type="checkbox" class="task-check" value="${item.task_id}" ${item.task_status !== "pending_dispatch" ? "disabled" : ""}></td><td><span class="cell-main">${esc(item.chinese_title)}</span><span class="cell-sub mono">${esc(item.drama_code)}${sourceLanguageBadge(item.source_language)}</span></td><td>${sourceVideoCell(item, "task")}</td><td><span class="cell-main">${esc(item.channel_name)}</span><span class="cell-sub mono">${esc(item.batch_number || "未分批")}</span></td><td>${fmt(item.planned_beijing_time || item.target_publish_date)}</td><td>${communityCountCell(item, "tasks")}</td><td>${workorderState(item, launcherError)}${["running", "heartbeat_delayed"].includes(item.execution_status) && item.execution_heartbeat_at ? `<span class="cell-sub" title="超过 150 秒未收到心跳只表示连接待确认，不代表任务已停止；请先查看详情">最近心跳：${fmt(item.execution_heartbeat_at)}</span>` : ""}${workorderWarning(item, launcherError)}</td><td>${item.work_order_id ? `${nodesStrip(item.nodes)}${progress(item.progress_percent)}` : `<span class="cell-sub">等待开始生产</span>`}</td><td><div class="row-actions">${workorderActions(item, launcherError)}</div></td></tr>`; });
-    const tools = `<div class="toolbar"><div class="field"><label>工单日期</label><input class="input" type="date" id="workDate" value="${state.date}"></div><button class="button button-secondary" data-action="sync-feishu-workorders">${icon("refresh-cw")} 一键同步飞书</button><button class="button button-secondary" data-action="dispatch-selected">开始生产选中</button><button class="button button-primary" data-action="dispatch-all">${icon("play")} 一键开始待生产</button>${canRunV14() ? `<button class="button button-secondary" data-action="v14-resume-all" ${interruptedWorkorders().length ? "" : "disabled"}>${icon("rotate-ccw")} 一键恢复（${interruptedWorkorders().length}）</button>` : ""}${wakeButton}</div>`;
+    const tools = `<div class="toolbar">${operationalDatePicker("workorder", "工单日期", "workDate")}<button class="button button-secondary" data-action="sync-feishu-workorders">${icon("refresh-cw")} 一键同步飞书</button><button class="button button-secondary" data-action="dispatch-selected">开始生产选中</button><button class="button button-primary" data-action="dispatch-all">${icon("play")} 一键开始待生产</button>${canRunV14() ? `<button class="button button-secondary" data-action="v14-resume-all" ${interruptedWorkorders().length ? "" : "disabled"}>${icon("rotate-ccw")} 一键恢复（${interruptedWorkorders().length}）</button>` : ""}${wakeButton}</div>`;
     const subtitle = window.ZhijuOperationsPageData.workOrderSubtitle(tasks) + " · 排序：频道自定义顺序 → 计划发布时间";
     root.innerHTML = `<div class="page-stack">${versionPicker ? `<section class="section"><div class="toolbar">${versionPicker}${auth.canView("settings", state.deviceRole) ? '<button class="button button-secondary" data-action="workflow-settings">管理运营包流程版本</button>' : ""}<span class="settings-muted">生成运营包时使用所选版本；已有成品不变。</span></div></section>` : ''}${section("工单列表", subtitle, rows.length ? table(["序号", "", "剧目", "Video ID / 链接", "频道 / 批次", "计划发布", "社群", "状态", "生产进度", ""], rows, 1240) : empty("当天没有工单", "可从飞书同步，或先在排期页面生成工单。", "sync-feishu-workorders", "一键同步飞书"), tools)}</div>`;
   }
@@ -1878,7 +1942,7 @@
     const filtered = filteredPackageItems();
     const summaryMarkup = packageProgressSummaryMarkup(filtered.length);
     const clearSearch = `<button class="package-search-clear" type="button" data-action="clear-package-search" title="清空搜索" aria-label="清空搜索" ${state.packageSearch ? "" : "hidden"}>${icon("x")}</button>`;
-    const tools = `<div class="package-filter-bar${byChannel ? " is-channel-history" : ""}" role="search">${mode}<div class="package-filter-item package-filter-search"><div class="package-search-control">${icon("search")}<input class="input" id="packageSearch" aria-label="搜索" value="${esc(state.packageSearch)}" placeholder="搜索剧名、剧目 ID、批次或频道">${clearSearch}</div></div>${byChannel ? "" : `<label class="package-filter-item package-filter-date"><span class="package-filter-label">${icon("calendar-days")} 生产日期</span><input class="input" type="date" id="packageDate" value="${state.date}"></label>`}<label class="package-filter-item package-filter-channel"><span class="package-filter-label">${icon("radio-tower")} 频道</span><select class="select" id="packageChannel"><option value="">${byChannel ? "请选择频道" : "全部频道"}</option>${channels.map(([id, name]) => `<option value="${esc(id)}" ${channelId === id ? "selected" : ""}>${esc(name)}</option>`).join("")}</select></label><label class="package-filter-item package-filter-status"><span class="package-filter-label">${icon("list-filter")} 状态</span><select class="select" id="packageStatus"><option value="">全部状态</option>${["review_pending", "changes_requested", "approved", "delivered"].map(status => `<option value="${status}" ${state.packageStatus === status ? "selected" : ""}>${label(status)}</option>`).join("")}</select></label>${byChannel ? "" : `<button class="button button-primary package-filter-sync" data-action="sync-feishu-packages">${icon("refresh-cw")}<span>一键同步飞书</span></button>`}</div>`;
+    const tools = `<div class="package-filter-bar${byChannel ? " is-channel-history" : ""}" role="search">${mode}<div class="package-filter-item package-filter-search"><div class="package-search-control">${icon("search")}<input class="input" id="packageSearch" aria-label="搜索" value="${esc(state.packageSearch)}" placeholder="搜索剧名、剧目 ID、批次或频道">${clearSearch}</div></div>${byChannel ? "" : operationalDatePicker("package", "生产日期", "packageDate")}<label class="package-filter-item package-filter-channel"><span class="package-filter-label">${icon("radio-tower")} 频道</span><select class="select" id="packageChannel"><option value="">${byChannel ? "请选择频道" : "全部频道"}</option>${channels.map(([id, name]) => `<option value="${esc(id)}" ${channelId === id ? "selected" : ""}>${esc(name)}</option>`).join("")}</select></label><label class="package-filter-item package-filter-status"><span class="package-filter-label">${icon("list-filter")} 状态</span><select class="select" id="packageStatus"><option value="">全部状态</option>${["review_pending", "changes_requested", "approved", "delivered"].map(status => `<option value="${status}" ${state.packageStatus === status ? "selected" : ""}>${label(status)}</option>`).join("")}</select></label>${byChannel ? "" : `<button class="button button-primary package-filter-sync" data-action="sync-feishu-packages">${icon("refresh-cw")}<span>一键同步飞书</span></button>`}</div>`;
     const results = `${packageSelectionMarkup()}<div id="packageListResults">${filtered.length ? `<div class="package-list">${filtered.map(packageCard).join("")}</div>` : byChannel && !channelId ? empty("请选择频道", "查看该频道所有生产日期的运营包。") : empty("没有匹配的运营包", byChannel ? "调整频道、状态或搜索条件。" : "调整日期、频道、状态或搜索条件。")}</div>`;
     root.innerHTML = `<div class="page-stack package-list-page">${section("运营包操作列表", summaryMarkup + `<span class="cell-sub">${byChannel ? "全部生产日期 · 最新日期在前" : "排序：频道自定义顺序 → 计划发布时间"}</span>`, results, tools, true)}</div>`;
     renderPackageSelection();
@@ -3110,6 +3174,19 @@
         if (!window.confirm("确认发布这个 Skill 版本？\n\n发布后正文不可覆盖，后续修改需要创建新版本。")) return;
         await api(`/skills/${skillId}/versions/${versionId}/publish`, { method: "POST" });
         notify("Skill 版本已发布"); await skillDetail(skillId);
+      }
+      else if (action === "day-calendar-open") await openDayCalendar(button);
+      else if (action === "day-calendar-month") {
+        const panel = el("dayStatusCalendar");
+        const month = new Date(panel.dataset.month + "-01T00:00:00");
+        month.setMonth(month.getMonth() + Number(button.dataset.step));
+        await showDayCalendar(panel, panel.dataset.kind, localDate(month).slice(0, 7));
+      }
+      else if (action === "day-calendar-select") {
+        el("dayStatusCalendar").hidePopover();
+        state.date = button.dataset.date;
+        state.dateManuallySet = true;
+        await loadView(state.view);
       }
       else if (action === "xiaowu-tab") {state.xiaowuKind=button.dataset.kind;showXiaowuSync();}
       else if (action === "xiaowu-copy") await copyXiaowuValue(button);

@@ -377,11 +377,11 @@ def test_package_filters_render_as_one_compact_responsive_toolbar() -> None:
     assert 'role="search"' in app_source
     assert 'data-action="package-view-mode"' in app_source
     assert 'class="package-filter-item package-filter-search"' in app_source
-    assert 'class="package-filter-item package-filter-date"' in app_source
+    assert '"package-filter-item package-filter-date"' in app_source
     assert 'class="package-filter-item package-filter-channel"' in app_source
     assert 'class="package-filter-item package-filter-status"' in app_source
     assert 'class="button button-primary package-filter-sync"' in app_source
-    assert app_source.index('id="packageSearch"') < app_source.index('id="packageDate"')
+    assert app_source.index('id="packageSearch"') < app_source.index('operationalDatePicker("package", "生产日期", "packageDate")')
     assert ".package-filter-bar" in styles
     assert ".package-filter-item:focus-within" in styles
     assert "grid-template-areas" in styles
