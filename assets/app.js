@@ -30,7 +30,7 @@
   ];
   const VIEW_META = {
     channelLedger: ["频道", "剧目台账"],
-    xiaowuSync:["运营资料","同步小五"], scheduleProgress:["排期","排期进度"], channelAnalysis: ["频道", "频道分析"], dashboard: ["总览", "运营总览"], channels: ["频道", "频道管理"], dramas: ["剧库", "本地剧库"], dramaProgress: ["剧库", "制剧进度"], schedules: ["排期", "频道排期"], publishSlots: ["排期", "频道档期表"], channelCadence: ["排期", "频道更新配置"],
+    todayReleases: ["排期", "今日上线"], xiaowuSync:["运营资料","同步小五"], scheduleProgress:["排期","排期进度"], channelAnalysis: ["频道", "频道分析"], dashboard: ["总览", "运营总览"], channels: ["频道", "频道管理"], dramas: ["剧库", "本地剧库"], dramaProgress: ["剧库", "制剧进度"], schedules: ["排期", "频道排期"], publishSlots: ["排期", "频道档期表"], channelCadence: ["排期", "频道更新配置"],
     workorders: ["工单", "工单列表"], packages: ["运营包", "运营包列表"], youtube: ["YouTube", "YouTube 数据"],
     media: ["素材", "素材资产"], skills: ["Skills", "Skills 管理"], logs: ["系统日志", "状态与审计日志"], settings: ["设置", "系统设置"], accounts: ["账号", "账号中心"]
   };
@@ -204,6 +204,9 @@
   }
   function closeAccountMenu() { el("accountMenu").hidden = true; el("accountButton").setAttribute("aria-expanded", "false"); }
   function clearPageSession() {
+    clearTimeout(releaseReminderTimer);
+    clearTimeout(releaseRefreshTimer);
+    el("releaseReminderCount").hidden = true;
     dramaPackageHistory = null; dramaPackageSelected = new Set(); dramaPackageDetails = new Map();
     youtubeReauthorizationChannels.clear();
     el("youtubeReauthorizationNotice").hidden = true;
@@ -257,6 +260,7 @@
       return;
     }
     await loadView("dashboard");
+    pollReleaseReminders(auth.capture());
   }
   async function bootstrapAuth() {
     setLoginBusy(true, "正在确认登录状态…");
@@ -2822,7 +2826,59 @@
     }finally{button.disabled=false;button.innerHTML=originalLabel;}
   }
 
-  const renderers = { xiaowuSync:showXiaowuSync, dashboard: showDashboard, channels: showChannels, channelAnalysis:showAnalysisWorkspace, scheduleProgress:showScheduleProgress, dramas: showDramas, dramaProgress: showDramaProgress, schedules: showSchedules, publishSlots: showPublishSlots, channelCadence: showChannelCadence, workorders: showWorkorders, packages: showPackages, youtube: showYoutube, media: showMedia, skills: showSkills, logs: showLogs, settings: showSettings, accounts: showAccounts };
+  let releaseRefreshTimer;
+  let releaseReminderTimer;
+  async function pollReleaseReminders(revision, previous = 0) {
+    clearTimeout(releaseReminderTimer);
+    if (!auth.isCurrent(revision) || !auth.current()?.tenant_id) return;
+    try {
+      const { pending_pins: pending } = await api("/release-comments/pending", { expectedRevision: revision });
+      if (!auth.isCurrent(revision)) return;
+      const badge = el("releaseReminderCount");
+      badge.hidden = !pending;
+      badge.textContent = String(pending);
+      if (pending > previous) notify(`有 ${pending} 条评论待置顶，可在「今日上线」处理`);
+      previous = pending;
+    } catch {
+      // The next poll will recover from a temporary service failure.
+    }
+    if (auth.isCurrent(revision)) {
+      releaseReminderTimer = setTimeout(() => pollReleaseReminders(revision, previous), 60000);
+    }
+  }
+
+  async function showTodayReleases() {
+    const revision = auth.capture();
+    const result = await api("/release-comments", { expectedRevision: revision });
+    if (!auth.isCurrent(revision) || state.view !== "todayReleases") return;
+    const labels = {
+      pinned: "已置顶", needs_pin: "评论已发 · 待置顶", needs_check: "发送待核对",
+      no_video: "未绑定视频", scheduled: "待上线", manual: "待人工处理",
+      awaiting_check: "到点 · 待核验", not_public: "到点 · 待公开",
+      video_blocked: "视频不可用", no_comment: "缺少评论文案",
+    };
+    const canManage = auth.current()?.platform_role === "super_admin" ||
+      ["owner", "admin"].includes(auth.current()?.membership_role);
+    const controls = result.available && canManage ?
+      `<button class="button ${result.enabled ? "button-secondary" : "button-primary"}" data-action="release-comment-toggle" data-enabled="${!result.enabled}">${result.enabled ? "关闭自动评论" : "开启自动评论"}</button>` : "";
+    const rows = [...result.items, ...result.older_pending].map(item => {
+      const when = new Date(item.scheduled_at).toLocaleString("zh-CN", { timeZone: "Asia/Shanghai", hour12: false });
+      const url = item.video_id ? `https://www.youtube.com/watch?v=${encodeURIComponent(item.video_id)}${item.comment_id ? `&lc=${encodeURIComponent(item.comment_id)}` : ""}` : "";
+      return `<tr><td>${esc(when)}</td><td>${esc(item.channel_name)}</td><td>${esc(item.drama_title || "此前上线 · 待置顶")}</td><td>${esc(labels[item.status])}${item.error ? `<span class="cell-sub">${esc(item.error)}</span>` : ""}</td><td><div class="row-actions">${url ? `<a href="${esc(url)}" target="_blank" rel="noopener noreferrer">${item.comment_id ? "打开评论" : "打开视频"}</a>` : ""}${canManage && item.status === "needs_pin" ? `<button class="button button-secondary button-small" data-action="release-comment-pinned" data-id="${esc(item.video_id)}">标记已置顶</button>` : ""}</div></td></tr>`;
+    });
+    const status = result.enabled ? "后台自动评论已开启" : "后台自动评论未开启";
+    root.innerHTML = section("今日上线", `${esc(result.day)} · 北京时间 · 当天 ${result.items.length} 个排期 · 共 ${result.pending_pins} 条待置顶 · ${status}`,
+      rows.length ? table(["预约时间", "频道", "剧目", "评论状态", "操作"], rows, 760) : empty("今天没有排期"), controls);
+    renderIcons();
+    clearTimeout(releaseRefreshTimer);
+    releaseRefreshTimer = setTimeout(() => {
+      if (auth.isCurrent(revision) && state.view === "todayReleases") {
+        showTodayReleases().catch(error => notify(error.message, true));
+      }
+    }, 60000);
+  }
+
+  const renderers = { todayReleases: showTodayReleases, xiaowuSync:showXiaowuSync, dashboard: showDashboard, channels: showChannels, channelAnalysis:showAnalysisWorkspace, scheduleProgress:showScheduleProgress, dramas: showDramas, dramaProgress: showDramaProgress, schedules: showSchedules, publishSlots: showPublishSlots, channelCadence: showChannelCadence, workorders: showWorkorders, packages: showPackages, youtube: showYoutube, media: showMedia, skills: showSkills, logs: showLogs, settings: showSettings, accounts: showAccounts };
   renderers.channelLedger = showChannelLedger;
   function captureViewPosition() {
     const topbarBottom = document.querySelector(".topbar")?.getBoundingClientRect().bottom || 0;
@@ -2856,6 +2912,7 @@
     const preservePosition = Boolean(options.preservePosition && view === state.view);
     const position = preservePosition ? captureViewPosition() : null;
     state.view = view;
+    if (view !== "todayReleases") clearTimeout(releaseRefreshTimer);
     if(view!=="scheduleProgress") {clearTimeout(scheduleMonitorTimer);scheduleMonitorRequest++;}
     const meta = VIEW_META[view] || VIEW_META.dashboard;
     el("breadcrumbText").textContent = meta[0]; el("pageTitle").textContent = meta[1];
@@ -3269,6 +3326,16 @@
         if (item) openModal("编辑短剧类型", channelDramaTypeForm(item));
       }
       else if (action === "add-schedule") await openScheduleForm();
+      else if (action === "release-comment-toggle") {
+        const enabled = button.dataset.enabled === "true";
+        if (enabled && !window.confirm("开启后，后台会在视频确认公开后通过频道授权发送评论。是否开启？")) return;
+        await api("/release-comments/settings", { method: "PUT", body: JSON.stringify({ enabled }) });
+        await showTodayReleases();
+      }
+      else if (action === "release-comment-pinned") {
+        await api(`/release-comments/${encodeURIComponent(id)}/pinned`, { method: "POST" });
+        await showTodayReleases();
+      }
       else if (action === "refresh-schedule-progress") await loadView("scheduleProgress",{preservePosition:true});
       else if (action === "schedule-progress-page") {state.scheduleMonitorPage=Number(button.dataset.page);await loadView("scheduleProgress");}
       else if (action === "schedule-planning") await openSchedulePlanning();

@@ -98,6 +98,7 @@ from zhiju.models.production import (
     TaskEvent,
     WorkOrder,
 )
+from zhiju.models.release_comments import ReleaseComment, ReleaseCommentSettings
 from zhiju.models.youtube import (
     ApiRequestLog,
     QuotaUsageLog,

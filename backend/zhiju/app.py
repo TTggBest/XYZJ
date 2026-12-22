@@ -1,3 +1,5 @@
+import asyncio
+from contextlib import asynccontextmanager
 from pathlib import Path
 
 from fastapi import FastAPI
@@ -26,6 +28,9 @@ from zhiju.api.youtube import router as youtube_router
 from zhiju.api.skill import router as skill_router
 from zhiju.api.demo import router as demo_router
 from zhiju.api.realtime import router as realtime_router
+from zhiju.api.release_comments import router as release_comments_router
+from zhiju.config import get_settings
+from zhiju.services.release_comments import release_comment_loop
 from zhiju.api.feishu_sync import router as feishu_sync_router
 from zhiju.api.image_processing import router as image_processing_router
 from zhiju.api.youtube_oauth import router as youtube_oauth_router
@@ -34,9 +39,20 @@ from zhiju.tenant_scope import TENANT_ROUTES
 from zhiju.services.youtube_oauth import YouTubeAuthorizationRequired
 
 
+@asynccontextmanager
+async def lifespan(app):
+    task = asyncio.create_task(release_comment_loop()) if get_settings().deployment == "cloud" else None
+    try:
+        yield
+    finally:
+        if task:
+            task.cancel()
+            await asyncio.gather(task, return_exceptions=True)
+
+
 def create_app() -> FastAPI:
     frontend_root = Path(__file__).resolve().parents[2]
-    app = FastAPI(title="筱宇智矩 API", version=__version__)
+    app = FastAPI(title="筱宇智矩 API", version=__version__, lifespan=lifespan)
 
     @app.exception_handler(YouTubeAuthorizationRequired)
     async def handle_youtube_authorization_error(request, exc):
@@ -70,6 +86,7 @@ def create_app() -> FastAPI:
     app.include_router(schedule_planning_router, prefix="/api")
     app.include_router(drama_progress_router, prefix="/api")
     app.include_router(operations_router, prefix="/api")
+    app.include_router(release_comments_router, prefix="/api")
     app.include_router(drama_library_router, prefix="/api")
     app.include_router(production_router, prefix="/api")
     app.include_router(v14_router, prefix="/api")
