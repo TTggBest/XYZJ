@@ -512,3 +512,34 @@ def test_delayed_heartbeat_recovers_without_new_claim(client,store):
     assert beat.status_code==200,beat.text
     assert beat.json()['status']=='running'
     assert beat.json()['claim_id']==claim['claim_id']
+
+
+def test_batch_schedule_community_updates_only_selected_and_rolls_back_conflicts(client, store):
+    from zhiju.models import ChannelScheduleEntry, OperationTask
+    from zhiju.services.community_requirements import initialize_schedule_community
+
+    day = datetime(2026, 12, 25, 18)
+    with TenantSession(store, info={"tenant_id": "tenant-a"}) as s:
+        for index, key in enumerate(("batch-a", "batch-b", "batch-c")):
+            s.add(ChannelScheduleEntry(
+                id=key, channel_id="channel-a", drama_id="drama-a", publish_slot_id=f"slot-{index}",
+                publish_date=day.date(), planned_local_time=day, planned_utc_time=day,
+                planned_beijing_time=day, community_count=2, source_type="system", idempotency_key=key,
+            ))
+        s.get(OperationTask, "task-a").schedule_id = "batch-c"
+        s.commit()
+
+    endpoint = "/api/v3/schedules/community-batch"
+    rejected = client.patch(endpoint, json={"schedule_ids": ["batch-a", "batch-c"], "community_count": 0})
+    assert rejected.status_code == 409
+    with TenantSession(store, info={"tenant_id": "tenant-a"}) as s:
+        assert s.get(ChannelScheduleEntry, "batch-a").community_count == 2
+
+    response = client.patch(endpoint, json={"schedule_ids": ["batch-b", "batch-a", "batch-b"], "community_count": 0})
+    assert response.status_code == 200, response.text
+    assert response.json() == {"updated": 2, "community_count": 0}
+    with TenantSession(store, info={"tenant_id": "tenant-a"}) as s:
+        for key in ("batch-a", "batch-b"):
+            schedule = s.get(ChannelScheduleEntry, key)
+            assert schedule.community_count == initialize_schedule_community(s, schedule) == 0
+        assert s.get(ChannelScheduleEntry, "batch-c").community_count == 2

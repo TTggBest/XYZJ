@@ -33,7 +33,7 @@ def initialize_schedule_community(session, schedule):
     return schedule.community_count
 
 
-def update_community(session, kind, entity_id, count):
+def update_community(session, kind, entity_id, count, *, before_task=False):
     session.scalar(select(V14Setting).with_for_update())
     schedule = task = None
     if kind == "schedules":
@@ -43,6 +43,8 @@ def update_community(session, kind, entity_id, count):
         task = require_tenant_entity(session, OperationTask, entity_id, lock=True)
         if task.schedule_id:
             schedule = require_tenant_entity(session, ChannelScheduleEntry, task.schedule_id, lock=True)
+    if before_task and (task or schedule.status not in {"planned", "reserved", "confirmed"}):
+        raise ConflictError("排期状态已变化，请刷新后重新选择未生成工单的排期")
     work = session.scalar(select(WorkOrder).where(WorkOrder.task_id == task.id).with_for_update()) if task else None
     run = session.scalar(select(V14Run).where(V14Run.work_order_id == work.id).with_for_update()) if work else None
     old_count = work.community_count if work else task.community_count if task else schedule.community_count
@@ -50,7 +52,8 @@ def update_community(session, kind, entity_id, count):
         if schedule:
             _audit(session, "community.requirement_updated", "channel_schedule_entry", schedule.id,
                 f"操作者明确保留 {count} 套社群")
-            session.commit()
+            if not before_task:
+                session.commit()
         return {"community_count": count, "run": v14_runs.run_read(session, run) if run else None}
     if run and run.status in {"running", "queued"}:
         raise ConflictError("V14 正在执行或排队，请等待完成后再调整社群数量")
@@ -93,5 +96,19 @@ def update_community(session, kind, entity_id, count):
         if row:
             row.community_count = count
     _audit(session, "community.requirement_updated", "channel_schedule_entry" if schedule else "operation_task", schedule.id if schedule else task.id)
-    session.commit()
+    if not before_task:
+        session.commit()
     return {"community_count": count, "run": v14_runs.run_read(session, run) if run else None}
+
+
+
+def update_schedule_community_batch(session, schedule_ids, count):
+    ids = sorted(set(schedule_ids))
+    try:
+        for schedule_id in ids:
+            update_community(session, "schedules", schedule_id, count, before_task=True)
+        session.commit()
+    except Exception:
+        session.rollback()
+        raise
+    return {"updated": len(ids), "community_count": count}

@@ -1155,6 +1155,8 @@
     const selected = checks.filter(item => item.checked).length;
     const count = document.getElementById("scheduleSelectedCount");
     if (count) count.textContent = `已选 ${selected} 条`;
+    const batch = document.getElementById("scheduleBatchCommunity");
+    if (batch) batch.disabled = selected === 0;
     const all = document.getElementById("scheduleTaskSelectAll");
     if (all) {
       all.checked = checks.length > 0 && selected === checks.length;
@@ -1241,7 +1243,7 @@
     const channelsById = new Map(channels.map(channel => [channel.channel_id, channel]));
     const listItems = fullMode ? full.items : schedules;
     const selectionHeader = "选择";
-    const batchAction = `<label class="schedule-batch-select"><input type="checkbox" id="scheduleTaskSelectAll" aria-label="全选当前列表可生成工单的排期" title="仅全选当前列表，不包含其他页">全选本页</label><span id="scheduleSelectedCount" role="status" aria-live="polite">已选 0 条</span><button class="button button-secondary" data-action="create-selected-tasks" title="工单日期：${date}；仅处理当前列表选中排期" ${listItems.some(canCreateScheduleTask) ? "" : "disabled"}>${icon("list-checks")} 批量生成选中工单</button>`;
+    const batchAction = `<label class="schedule-batch-select"><input type="checkbox" id="scheduleTaskSelectAll" aria-label="全选当前列表可生成工单的排期" title="仅全选当前列表，不包含其他页">全选本页</label><span id="scheduleSelectedCount" role="status" aria-live="polite">已选 0 条</span><button class="button button-secondary" data-action="create-selected-tasks" title="工单日期：${date}；仅处理当前列表选中排期" ${listItems.some(canCreateScheduleTask) ? "" : "disabled"}>${icon("list-checks")} 批量生成选中工单</button>${canRunV14() ? '<button type="button" class="button button-secondary" id="scheduleBatchCommunity" data-action="schedule-community-batch" disabled>批量调整社群</button>' : ""}`;
     const channelOptions = channels.map(channel => `<option value="${channel.channel_id}" ${channel.channel_id === state.scheduleChannelId ? "selected" : ""}>${esc(channel.display_name)}</option>`).join("");
     const viewSwitch = `<div class="schedule-view-switch" role="group" aria-label="排期视图"><button class="button ${!fullMode && !allDayMode ? "button-primary" : "button-secondary"}" data-action="schedule-view-mode" data-mode="day">按日查看</button><button class="button ${fullMode ? "button-primary" : "button-secondary"}" data-action="schedule-view-mode" data-mode="full">频道完整排期</button><button class="button ${allDayMode ? "button-primary" : "button-secondary"}" data-action="schedule-view-mode" data-mode="all-day">全部频道当日</button></div>`;
     const cleanupAction = !allDayMode && state.scheduleChannelId && (auth.can("channel.manage") || auth.current()?.platform_role === "super_admin") ? `<button class="button button-secondary" data-action="low-view-cleanup" data-id="${esc(state.scheduleChannelId)}">清理低播放剧目</button>` : "";
@@ -1266,11 +1268,24 @@
     root.innerHTML = `<div class="page-stack">${section(title, subtitle, rows.length ? table(headers, rows, allDayMode ? 1220 : 1080, "channel-schedule-table") : noData, tools)}</div>`;
   }
   let scheduleTaskCreating = false;
-  async function createSelectedScheduleTasks(button) {
-    if (scheduleTaskCreating) return;
+  function selectedSchedulesForTask() {
     const checked = new Set([...document.querySelectorAll(".schedule-task-check:checked")].map(item => item.value));
     const items = state.scheduleViewMode === "full" ? state.scheduleFull?.items || [] : state.schedules || [];
-    const selected = items.filter(item => checked.has(item.schedule_id) && canCreateScheduleTask(item));
+    return items.filter(item => checked.has(item.schedule_id) && canCreateScheduleTask(item));
+  }
+  function openScheduleCommunityBatch() {
+    const ids = selectedSchedulesForTask().map(item => item.schedule_id);
+    if (!ids.length) return notify("请先勾选排期", true);
+    openModal("批量调整社群", `<form class="form-grid" id="scheduleCommunityBatchForm">
+      <input type="hidden" name="schedule_ids" value="${esc(JSON.stringify(ids))}">
+      <div class="field field-wide"><label for="scheduleBatchCount">将选中的 ${ids.length} 条排期统一设为</label>
+      <input class="input" id="scheduleBatchCount" type="number" name="community_count" min="0" max="20" step="1" placeholder="社群套数（0–20）" required></div>
+      <div class="form-actions"><button type="button" class="button button-secondary" data-close-modal>取消</button><button type="submit" class="button button-primary">批量保存</button></div>
+    </form>`);
+  }
+  async function createSelectedScheduleTasks(button) {
+    if (scheduleTaskCreating) return;
+    const selected = selectedSchedulesForTask();
     if (!selected.length) return notify("请先勾选尚未生成工单的排期", true);
     const revision = auth.capture(), taskDate = state.date;
     const initialLabel = button.innerHTML;
@@ -3282,6 +3297,7 @@
       else if (action === "add-publish-slot") { const channel = state.publishSlots.find(item => item.channel_id === button.dataset.channelId); if (channel) openModal("新增频道档期", publishSlotForm(channel)); }
       else if (action === "edit-publish-slot") { const channel = state.publishSlots.find(item => item.channel_id === button.dataset.channelId); const slot = channel?.slots.find(item => item.id === id); if (channel && slot) openModal("编辑频道档期", publishSlotForm(channel, slot)); }
       else if (action === "create-task") { await api("/tasks", { method: "POST", body: JSON.stringify({ schedule_id: id, task_date: state.date, idempotency_key: idempotency("task", id, state.date) }) }); notify("工单已生成"); await loadView("schedules"); }
+      else if (action === "schedule-community-batch") openScheduleCommunityBatch();
       else if (action === "create-selected-tasks") await createSelectedScheduleTasks(button);
       else if (action === "dispatch-task") await dispatchMany([id]);
       else if (action === "dispatch-selected") await dispatchMany([...document.querySelectorAll(".task-check:checked")].map(x => x.value));
@@ -3993,6 +4009,36 @@
     if (["loginForm", "tenantSwitchForm"].includes(event.target.id)) return;
     if (!auth.current()) { event.preventDefault(); return; }
     event.preventDefault(); const expectedRevision = auth.capture(); const form = event.target; const data = formData(form);
+    if (form.id === "scheduleCommunityBatchForm") {
+      const submit = form.querySelector('[type="submit"]');
+      if (submit.disabled) return;
+      const ids = JSON.parse(data.schedule_ids);
+      submit.disabled = true;
+      try {
+        const result = await api("/schedules/community-batch", { method: "PATCH", expectedRevision,
+          body: JSON.stringify({ schedule_ids: ids, community_count: Number(data.community_count) }) });
+        if (!auth.isCurrent(expectedRevision)) return;
+        if (form.isConnected) closeModal();
+        if (state.view === "schedules") {
+          const mode = state.scheduleViewMode, channel = state.scheduleChannelId, date = state.date, page = state.scheduleFullPage;
+          await loadView("schedules", { preservePosition: true });
+          if (state.view === "schedules" && state.scheduleViewMode === mode && state.scheduleChannelId === channel &&
+              state.date === date && state.scheduleFullPage === page) {
+            const selected = new Set(ids);
+            document.querySelectorAll(".schedule-task-check").forEach(box => {
+              if (!box.disabled && selected.has(box.value)) box.checked = true;
+            });
+            updateScheduleSelectionCount();
+          }
+        }
+        notify(`已将 ${result.updated} 条排期统一设为 ${result.community_count} 套社群`);
+      } catch (error) {
+        if (auth.isCurrent(expectedRevision)) notify(error.message, true);
+      } finally {
+        submit.disabled = false;
+      }
+      return;
+    }
     if (form.id === "xiaowuCidForm") {
       try { saveCidRecord(data); } catch (error) { notify(error.message, true); }
       return;

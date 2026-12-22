@@ -25,6 +25,10 @@ class CommunityRequirement(BaseModel):
     community_count: int = Field(ge=0, le=20)
 
 
+class BatchCommunityRequirement(CommunityRequirement):
+    schedule_ids: list[str] = Field(min_length=1)
+
+
 class ProductionVersion(BaseModel):
     workflow_version_id: str | None = None
 
@@ -47,6 +51,12 @@ def operator(principal: Principal = Depends(get_current_principal)):
 def task_community(entity_id: str, body: CommunityRequirement, s: Session = Depends(get_tenant_db), p=Depends(operator)):
     from zhiju.services.community_requirements import update_community
     return call(update_community, s, "tasks", entity_id, body.community_count)
+
+
+@router.patch("/schedules/community-batch")
+def schedule_community_batch(body: BatchCommunityRequirement, s: Session = Depends(get_tenant_db), p=Depends(operator)):
+    from zhiju.services.community_requirements import update_schedule_community_batch
+    return call(update_schedule_community_batch, s, body.schedule_ids, body.community_count)
 
 
 @router.patch("/schedules/{entity_id}/community")

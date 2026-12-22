@@ -8,9 +8,9 @@ const fs=require('node:fs'),vm=require('node:vm'),assert=require('node:assert/st
 const source=fs.readFileSync(process.argv[1]+'/assets/app.js','utf8');
 const code=source.slice(source.indexOf('  function updateScheduleSelectionCount('),source.indexOf('  function scheduleTaskCheckbox('));
 const checks=[{checked:false,disabled:false},{checked:false,disabled:false},{checked:true,disabled:true}];
-const count={},all={};const context={document:{querySelectorAll:()=>checks,getElementById:id=>id==='scheduleSelectedCount'?count:all}};vm.createContext(context);vm.runInContext(code,context);
-context.updateScheduleSelectionCount();assert.equal(count.textContent,'已选 0 条');assert.equal(all.checked,false);
-checks[0].checked=true;context.updateScheduleSelectionCount();assert.equal(count.textContent,'已选 1 条');assert.equal(all.indeterminate,true);
+const count={},all={},batch={};const context={document:{querySelectorAll:()=>checks,getElementById:id=>id==='scheduleSelectedCount'?count:id==='scheduleBatchCommunity'?batch:all}};vm.createContext(context);vm.runInContext(code,context);
+context.updateScheduleSelectionCount();assert.equal(count.textContent,'已选 0 条');assert.equal(all.checked,false);assert.equal(batch.disabled,true);
+checks[0].checked=true;context.updateScheduleSelectionCount();assert.equal(count.textContent,'已选 1 条');assert.equal(all.indeterminate,true);assert.equal(batch.disabled,false);
 checks[1].checked=true;context.updateScheduleSelectionCount();assert.equal(count.textContent,'已选 2 条');assert.equal(all.checked,true);assert.equal(all.indeterminate,false);
 checks[0].checked=checks[1].checked=false;context.updateScheduleSelectionCount();assert.equal(count.textContent,'已选 0 条');assert.equal(all.indeterminate,false);
 assert.match(source,/id="scheduleSelectedCount" role="status"/);
