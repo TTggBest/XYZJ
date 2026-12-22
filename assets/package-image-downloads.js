@@ -17,8 +17,8 @@
     return `${Array.from(prefix).slice(0, 55).join("") || "频道"}_${slot}_${label}${extension}`;
   }
 
-  async function selectDirectory() {
-    const selected = await window.showDirectoryPicker({ id: "zhiju-package-images", mode: "readwrite", startIn: "downloads" });
+  async function selectDirectory(pickDirectory) {
+    const selected = await pickDirectory({ id: "zhiju-package-images", mode: "readwrite", startIn: "documents" });
     return selected.getDirectoryHandle("智矩运营包", { create: true });
   }
 

@@ -1735,13 +1735,22 @@
     return state.deployment === "cloud" ? "下载原图" : "打开文件夹";
   }
   const packageImages = window.ZhijuPackageImageDownloads;
-  let packageImageDirectoryRequest;
-  function packageImageDirectory() {
-    packageImageDirectoryRequest ||= packageImages.selectDirectory().catch(error => {
-      packageImageDirectoryRequest = null;
-      throw error;
-    });
-    return packageImageDirectoryRequest;
+  let packageImageDirectory;
+  function packageImageDirectoryButton() {
+    return state.deployment === "cloud" && window.showDirectoryPicker
+      ? '<button class="button button-secondary button-small" type="button" data-action="set-package-image-directory">设置图片目录</button>'
+      : "";
+  }
+  async function choosePackageImageDirectory() {
+    try {
+      packageImageDirectory = await packageImages.selectDirectory(window.showDirectoryPicker.bind(window));
+      notify("图片目录已设置，本页后续下载可一键清理");
+    } catch (error) {
+      if (error.name !== "AbortError") {
+        notify("无法使用这个目录。请新建一个普通子文件夹后再选择，原图仍可直接下载。", true);
+      }
+    }
+    return packageImageDirectory;
   }
   function packageSlot(item) {
     const name = packageImages.slotName(item.slot_type, item.slot_number);
@@ -1976,7 +1985,7 @@
     const clearSearch = `<button class="package-search-clear" type="button" data-action="clear-package-search" title="清空搜索" aria-label="清空搜索" ${state.packageSearch ? "" : "hidden"}>${icon("x")}</button>`;
     const tools = `<div class="package-filter-bar${byChannel ? " is-channel-history" : ""}" role="search">${mode}<div class="package-filter-item package-filter-search"><div class="package-search-control">${icon("search")}<input class="input" id="packageSearch" aria-label="搜索" value="${esc(state.packageSearch)}" placeholder="搜索剧名、剧目 ID、批次或频道">${clearSearch}</div></div>${byChannel ? "" : operationalDatePicker("package", "生产日期", "packageDate")}<label class="package-filter-item package-filter-channel"><span class="package-filter-label">${icon("radio-tower")} 频道</span><select class="select" id="packageChannel"><option value="">${byChannel ? "请选择频道" : "全部频道"}</option>${channels.map(([id, name]) => `<option value="${esc(id)}" ${channelId === id ? "selected" : ""}>${esc(name)}</option>`).join("")}</select></label><label class="package-filter-item package-filter-status"><span class="package-filter-label">${icon("list-filter")} 状态</span><select class="select" id="packageStatus"><option value="">全部状态</option>${["review_pending", "changes_requested", "approved", "delivered"].map(status => `<option value="${status}" ${state.packageStatus === status ? "selected" : ""}>${label(status)}</option>`).join("")}</select></label>${byChannel ? "" : `<button class="button button-primary package-filter-sync" data-action="sync-feishu-packages">${icon("refresh-cw")}<span>一键同步飞书</span></button>`}</div>`;
     const results = `${packageSelectionMarkup()}<div id="packageListResults">${filtered.length ? `<div class="package-list">${filtered.map(packageCard).join("")}</div>` : byChannel && !channelId ? empty("请选择频道", "查看该频道所有生产日期的运营包。") : empty("没有匹配的运营包", byChannel ? "调整频道、状态或搜索条件。" : "调整日期、频道、状态或搜索条件。")}</div>`;
-    root.innerHTML = `<div class="page-stack package-list-page">${section("运营包操作列表", summaryMarkup + `<span class="cell-sub">${byChannel ? "全部生产日期 · 最新日期在前" : "排序：频道自定义顺序 → 计划发布时间"}</span>`, results, tools, true)}</div>`;
+    root.innerHTML = `<div class="page-stack package-list-page">${section("运营包操作列表", summaryMarkup + packageImageDirectoryButton() + `<span class="cell-sub">${byChannel ? "全部生产日期 · 最新日期在前" : "排序：频道自定义顺序 → 计划发布时间"}</span>`, results, tools, true)}</div>`;
     renderPackageSelection();
   }
   function fullOutputField(title, value, packageId, field, copyable = true, progress = null, emptyText = "暂无内容") {
@@ -2021,7 +2030,7 @@
     const returnAction = state.packageDetailOrigin?.view === "media" ? "back-media-assets" : "back-packages";
     const returnLabel = state.packageDetailOrigin?.view === "media" ? "返回素材列表" : "返回运营包列表";
     const missingBanner = missingTargets.length ? `<section class="package-missing-linkage"><div><strong>当前缺图</strong><span>点击缺图项可定位对应出图词</span></div><div class="package-missing-linkage-actions">${missingTargets.map(target => `<button class="media-missing-status" type="button" data-action="focus-missing-prompt" data-role="${esc(target.role)}">${esc(target.role)}</button>`).join("")}</div></section>` : "";
-    root.innerHTML = `<div class="page-stack"><div class="detail-page-toolbar"><button class="button button-secondary" data-action="${returnAction}">${icon("arrow-left")} ${returnLabel}</button><div class="toolbar-spacer"></div>${packageImageClearButton(item)}${(item.media_assets || []).length ? `<button class="button button-secondary" data-action="package-assets" data-id="${item.package_id}">${icon("images")} 查看全部素材 ${(item.media_assets || []).length}</button>` : ""}${tag(item.package_status)}</div>${missingBanner}<section class="package-summary"><div><span>频道</span><strong>${esc(item.channel_name)}</strong></div><div><span>档位 / Video ID</span><strong>${esc(packageSlot(item))} · ${esc(item.youtube_video_id || "—")}</strong></div><div><span>视频预约（生产日期 ${esc(item.production_date || "—")}）</span><strong>${packageScheduleTime(item.planned_utc_time, item.channel_timezone)}</strong></div><div><span>播放列表</span><strong>${esc(item.playlist_name || "—")}</strong></div></section>${titleGroups}<div class="detail-result-group"><h2>说明与播放列表</h2>${fullOutputField("播放列表", item.playlist_name, id, "detail-playlist", false)}${fullOutputField("说明", item.description?.localized_text, id, "detail-description", true, tracked("description", item.description?.id))}${fullOutputField("说明翻译", item.description?.chinese_translation, id, "detail-description-translation", false)}${fullOutputField("置顶评论", item.description?.pinned_comment, id, "detail-pinned-comment")}</div>${community || `<div class="section">${empty(item.community_count > 0 ? "社群待生成" : "无需社群内容", item.community_count > 0 ? `正在补产 ${item.community_count} 套社群内容。` : "此运营包没有社群生产要求。")}</div>`}</div>`;
+    root.innerHTML = `<div class="page-stack"><div class="detail-page-toolbar"><button class="button button-secondary" data-action="${returnAction}">${icon("arrow-left")} ${returnLabel}</button><div class="toolbar-spacer"></div>${packageImageDirectoryButton()}${packageImageClearButton(item)}${(item.media_assets || []).length ? `<button class="button button-secondary" data-action="package-assets" data-id="${item.package_id}">${icon("images")} 查看全部素材 ${(item.media_assets || []).length}</button>` : ""}${tag(item.package_status)}</div>${missingBanner}<section class="package-summary"><div><span>频道</span><strong>${esc(item.channel_name)}</strong></div><div><span>档位 / Video ID</span><strong>${esc(packageSlot(item))} · ${esc(item.youtube_video_id || "—")}</strong></div><div><span>视频预约（生产日期 ${esc(item.production_date || "—")}）</span><strong>${packageScheduleTime(item.planned_utc_time, item.channel_timezone)}</strong></div><div><span>播放列表</span><strong>${esc(item.playlist_name || "—")}</strong></div></section>${titleGroups}<div class="detail-result-group"><h2>说明与播放列表</h2>${fullOutputField("播放列表", item.playlist_name, id, "detail-playlist", false)}${fullOutputField("说明", item.description?.localized_text, id, "detail-description", true, tracked("description", item.description?.id))}${fullOutputField("说明翻译", item.description?.chinese_translation, id, "detail-description-translation", false)}${fullOutputField("置顶评论", item.description?.pinned_comment, id, "detail-pinned-comment")}</div>${community || `<div class="section">${empty(item.community_count > 0 ? "社群待生成" : "无需社群内容", item.community_count > 0 ? `正在补产 ${item.community_count} 套社群内容。` : "此运营包没有社群生产要求。")}</div>`}</div>`;
     renderIcons();
     if (missingTargets[0]) requestAnimationFrame(() => focusMissingPackagePrompt(missingTargets[0].role, "auto"));
   }
@@ -3758,13 +3767,14 @@
           renderMediaViewer();
         }
       }
+      else if (action === "set-package-image-directory") await choosePackageImageDirectory();
       else if (action === "clear-package-images") {
         if (!window.showDirectoryPicker) throw new Error("请使用支持选择本地目录的 Chrome 或 Edge 清理图片");
         const revision = auth.capture();
         button.disabled = true;
         try {
-          const directory = await packageImageDirectory();
-          if (!auth.isCurrent(revision)) return;
+          const directory = packageImageDirectory || await choosePackageImageDirectory();
+          if (!directory || !auth.isCurrent(revision)) return;
           const count = await navigator.locks.request("zhiju-package-images", () =>
             packageImages.clear(directory, id, total => auth.isCurrent(revision) &&
               window.confirm(`清理《${button.dataset.title}》下载的 ${total} 张图片？`)));
@@ -3777,7 +3787,7 @@
           button.disabled = true;
           try {
             const packageTile = Boolean(button.dataset.downloadLabel);
-            const directory = packageTile && window.showDirectoryPicker ? await packageImageDirectory() : null;
+            const directory = packageTile ? packageImageDirectory : null;
             if (!auth.isCurrent(revision)) return;
             const { blob, contentDisposition } = await api(`/media-assets/${encodeURIComponent(id)}/content?download=true`, {responseType: "blob", expectedRevision: revision});
             if (!blob.size) throw new Error("下载失败：原图内容为空");
@@ -3786,12 +3796,20 @@
             const filename = packageTile ? packageImages.downloadFilename(
               button.dataset.channelName, button.dataset.slotName, button.dataset.downloadLabel, originalName,
             ) : originalName;
+            let saved;
             if (directory) {
-              const saved = await navigator.locks.request("zhiju-package-images", () => {
-                if (!auth.isCurrent(revision)) return null;
-                return packageImages.save(directory, button.dataset.packageId, id, filename, blob);
-              });
-              if (!saved || !auth.isCurrent(revision)) return;
+              try {
+                saved = await navigator.locks.request("zhiju-package-images", () => {
+                  if (!auth.isCurrent(revision)) return null;
+                  return packageImages.save(directory, button.dataset.packageId, id, filename, blob);
+                });
+              } catch (error) {
+                if (!["NotAllowedError", "SecurityError", "NotFoundError"].includes(error.name)) throw error;
+                if (packageImageDirectory === directory) packageImageDirectory = null;
+              }
+            }
+            if (!auth.isCurrent(revision)) return;
+            if (saved) {
               notify(`已保存到「智矩运营包」：${saved}`);
             } else {
               const url = URL.createObjectURL(blob), link = document.createElement("a");
