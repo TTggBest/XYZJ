@@ -1734,9 +1734,26 @@
   function mediaLocationLabel() {
     return state.deployment === "cloud" ? "下载原图" : "打开文件夹";
   }
-  function packageAssetTile(asset, labelText) {
+  const packageImages = window.ZhijuPackageImageDownloads;
+  let packageImageDirectoryRequest;
+  function packageImageDirectory() {
+    packageImageDirectoryRequest ||= packageImages.selectDirectory().catch(error => {
+      packageImageDirectoryRequest = null;
+      throw error;
+    });
+    return packageImageDirectoryRequest;
+  }
+  function packageSlot(item) {
+    const name = packageImages.slotName(item.slot_type, item.slot_number);
+    return item.slot_type ? `${name}档` : "未定档";
+  }
+  function packageImageClearButton(item) {
+    if (state.deployment !== "cloud" || !(item.media_assets || []).length) return "";
+    return `<button class="button button-secondary button-small" type="button" data-action="clear-package-images" data-id="${esc(item.package_id)}" data-title="${esc(item.chinese_title)}">一键清理图片</button>`;
+  }
+  function packageAssetTile(asset, labelText, item, downloadLabel = labelText) {
     if (!asset) return `<div class="package-asset-missing"><span>${esc(labelText)}</span><strong>待出图</strong></div>`;
-    return `<button class="package-asset-link" type="button" data-action="reveal-media-asset" data-id="${esc(asset.id)}" title="${mediaLocationLabel()}"><img src="/api/v3/media-assets/${encodeURIComponent(asset.id)}/thumbnail" alt="${esc(labelText)}" loading="lazy"><span>${icon(state.deployment === "cloud" ? "image" : "folder-open")} ${esc(labelText)} · ${mediaLocationLabel()}</span><span class="asset-download-status" ${asset.downloaded_at ? "" : "hidden"} title="已下载过原图" aria-label="已下载过原图">${icon("circle-check")}</span></button>`;
+    return `<button class="package-asset-link" type="button" data-action="reveal-media-asset" data-id="${esc(asset.id)}" data-package-id="${esc(item.package_id)}" data-channel-name="${esc(item.channel_original_name || item.channel_name)}" data-slot-name="${esc(packageImages.slotName(item.slot_type, item.slot_number))}" data-download-label="${esc(downloadLabel)}" title="${mediaLocationLabel()}"><img src="/api/v3/media-assets/${encodeURIComponent(asset.id)}/thumbnail" alt="${esc(labelText)}" loading="lazy"><span>${icon(state.deployment === "cloud" ? "image" : "folder-open")} ${esc(labelText)} · ${mediaLocationLabel()}</span><span class="asset-download-status" ${asset.downloaded_at ? "" : "hidden"} title="已下载过原图" aria-label="已下载过原图">${icon("circle-check")}</span></button>`;
   }
   function mergePackageCopyProgress(item) {
     const confirmed = state.packageCopyConfirmations.get(item.package_id);
@@ -1907,13 +1924,13 @@
       const cover45 = title ? coverMap.get(`${title.id}:4:5`) : null;
       const cover169 = title ? coverMap.get(`${title.id}:16:9`) : null;
       const hasPortrait = window.ZhijuPackagePresentation.hasCoverPrompt(cover45);
-      return `<div class="cover-pair${hasPortrait ? "" : " is-wide-only"}"><strong>标题 ${number}<span>${esc(title?.core_phrase || "无核心词")}</span></strong>${hasPortrait ? copyCell("4:5", item.package_id, `cover-${number}-45`, cover45?.creative_prompt, "", "", tracked("cover", cover45?.id)) : ""}${copyCell("16:9", item.package_id, `cover-${number}-169`, cover169?.creative_prompt, "", "", tracked("cover", cover169?.id))}${packageAssetTile(mediaMap.get(cover169?.asset_id), `封面${number}`)}</div>`;
+      return `<div class="cover-pair${hasPortrait ? "" : " is-wide-only"}"><strong>标题 ${number}<span>${esc(title?.core_phrase || "无核心词")}</span></strong>${hasPortrait ? copyCell("4:5", item.package_id, `cover-${number}-45`, cover45?.creative_prompt, "", "", tracked("cover", cover45?.id)) : ""}${copyCell("16:9", item.package_id, `cover-${number}-169`, cover169?.creative_prompt, "", "", tracked("cover", cover169?.id))}${packageAssetTile(mediaMap.get(cover169?.asset_id), `封面${number}`, item, `标题${number}`)}</div>`;
     }).join("");
     const description = item.description;
     const presentation = window.ZhijuPackagePresentation.buildPackagePresentation(item);
     const communityCells = (item.community_posts || []).map(post => {
       const imageAssets = (post.asset_ids || []).map(assetId => mediaMap.get(assetId)).filter(Boolean);
-      return `<div class="community-pair"><div class="community-schedule"><span>社群排期 ${post.sequence_number}</span><strong>${packageScheduleTime(post.planned_utc_time, item.channel_timezone)}</strong></div>${copyCell(`社群文案 ${post.sequence_number}`, item.package_id, `community-${post.sequence_number}`, post.localized_text, post.localized_text, "copy-cell-full", tracked("community_text", post.id))}${readCell(`社群中文对照 ${post.sequence_number}`, post.chinese_translation)}${copyCell(`社群图 ${post.sequence_number}`, item.package_id, `community-image-${post.sequence_number}`, post.image_prompt, "", "", tracked("community_image", post.id))}<div class="package-asset-list">${imageAssets.length ? imageAssets.map((asset, assetIndex) => packageAssetTile(asset, `社群${post.sequence_number}${imageAssets.length > 1 ? `-${assetIndex + 1}` : ""}`)).join("") : packageAssetTile(null, `社群${post.sequence_number}`)}</div></div>`;
+      return `<div class="community-pair"><div class="community-schedule"><span>社群排期 ${post.sequence_number}</span><strong>${packageScheduleTime(post.planned_utc_time, item.channel_timezone)}</strong></div>${copyCell(`社群文案 ${post.sequence_number}`, item.package_id, `community-${post.sequence_number}`, post.localized_text, post.localized_text, "copy-cell-full", tracked("community_text", post.id))}${readCell(`社群中文对照 ${post.sequence_number}`, post.chinese_translation)}${copyCell(`社群图 ${post.sequence_number}`, item.package_id, `community-image-${post.sequence_number}`, post.image_prompt, "", "", tracked("community_image", post.id))}<div class="package-asset-list">${imageAssets.length ? imageAssets.map((asset, assetIndex) => packageAssetTile(asset, `社群${post.sequence_number}${imageAssets.length > 1 ? `-${assetIndex + 1}` : ""}`, item)).join("") : packageAssetTile(null, `社群${post.sequence_number}`)}</div></div>`;
     }).join("");
     const videoCell = item.youtube_video_id ? copyCell("Video ID", item.package_id, "video-id", item.youtube_video_id, item.youtube_video_id, "video-copy-cell") : "";
     const incompleteNote = sourceIncomplete ? `<span class="source-incomplete-note" title="${esc(item.source_incomplete_reason || "飞书源数据不完整")}">数据不完整</span>` : "";
@@ -1922,7 +1939,7 @@
     const descriptionCell = copyCell("频道语言说明", item.package_id, "description", description?.localized_text, presentation.localized_description, "copy-cell-full description-copy-cell", tracked("description", description?.id));
     const playlistRows = presentation.playlists.map((playlist, playlistIndex) => `<div class="package-playlist-row ${playlist.selected ? "is-selected" : ""}"><span class="playlist-order">${playlistIndex + 1}</span><span class="playlist-names"><strong>${esc(playlist.name)}</strong>${playlist.chinese_name && playlist.chinese_name !== playlist.name ? `<small>中文：${esc(playlist.chinese_name)}</small>` : ""}</span>${playlist.selected ? `<span class="playlist-selected">本剧已选</span>` : ""}</div>`).join("");
     const playlistList = `<div class="package-playlist-list"><div class="package-playlist-head"><strong>频道播放列表</strong><span>${presentation.playlists.length} 个</span></div>${playlistRows || `<span class="module-empty">暂无播放列表</span>`}</div>`;
-    return `<div class="package-selectable-card" data-selection-package-id="${esc(item.package_id)}"><label class="package-select-label"><input type="checkbox" class="package-select-check" value="${esc(item.package_id)}" aria-label="选择 ${esc(item.channel_name)} · ${esc(item.chinese_title)}" ${state.packageSelectedIds.has(item.package_id)?"checked":""}></label><article class="package-card copy-${esc(item.copy_status || "not_started")} ${sourceIncomplete ? "source-incomplete" : ""}" data-package-id="${item.package_id}" ${sourceIncomplete ? "inert aria-disabled=\"true\"" : ""}><header class="package-card-head"><span class="package-sequence">${index + 1}</span><div class="package-head-meta">${channelIdentity}<span>视频预约：${packageScheduleTime(item.planned_utc_time, item.channel_timezone)} · 生产日期 ${esc(item.production_date || "—")}</span><strong>${esc(item.chinese_title)}</strong>${sourceLanguageBadge(item.source_language)}<span class="mono">${esc(item.business_drama_id)}</span><span class="mono">${esc(item.batch_number || "未分批")}</span><span class="package-version" title="同一工单重新生成或修订时版本号递增">${esc(presentation.version_label)}</span></div><div class="package-card-actions">${incompleteNote}${tag(item.package_status)}${videoCell}${(item.media_assets || []).length ? `<button class="button button-secondary button-small" type="button" data-action="package-assets" data-id="${item.package_id}">${icon("images")} 查看素材 ${(item.media_assets || []).length}</button>` : ""}<button class="icon-button detail-icon-button" title="查看完整详情" aria-label="查看完整详情" data-action="package-page-detail" data-id="${item.package_id}">${icon("maximize-2")}</button></div></header><div class="package-modules"><section class="package-module package-module-title"><h3>标题</h3><div class="title-list">${titleCells}</div></section><section class="package-module package-module-cover"><h3>封面提示词与成品</h3><div class="cover-list">${coverCells}</div></section><section class="package-module package-module-text"><h3>发布说明与播放列表</h3><div class="description-pair">${descriptionCell}${readCell("中文对照", presentation.chinese_description, "description-translation-cell")}</div>${playlistList}</section><section class="package-module package-module-community"><h3>社群文案与成品</h3><div class="community-list">${communityCells || `<span class="module-empty">${item.community_count > 0 ? `社群待生成（${item.community_count} 套）` : "无需社群内容"}</span>`}</div></section></div></article></div>`;
+    return `<div class="package-selectable-card" data-selection-package-id="${esc(item.package_id)}"><label class="package-select-label"><input type="checkbox" class="package-select-check" value="${esc(item.package_id)}" aria-label="选择 ${esc(item.channel_name)} · ${esc(item.chinese_title)}" ${state.packageSelectedIds.has(item.package_id)?"checked":""}></label><article class="package-card copy-${esc(item.copy_status || "not_started")} ${sourceIncomplete ? "source-incomplete" : ""}" data-package-id="${item.package_id}" ${sourceIncomplete ? "inert aria-disabled=\"true\"" : ""}><header class="package-card-head"><span class="package-sequence">${index + 1}</span><div class="package-head-meta">${channelIdentity}<span class="tag">${esc(packageSlot(item))}</span><span>视频预约：${packageScheduleTime(item.planned_utc_time, item.channel_timezone)} · 生产日期 ${esc(item.production_date || "—")}</span><strong>${esc(item.chinese_title)}</strong>${sourceLanguageBadge(item.source_language)}<span class="mono">${esc(item.business_drama_id)}</span><span class="mono">${esc(item.batch_number || "未分批")}</span><span class="package-version" title="同一工单重新生成或修订时版本号递增">${esc(presentation.version_label)}</span></div><div class="package-card-actions">${incompleteNote}${tag(item.package_status)}${videoCell}${packageImageClearButton(item)}${(item.media_assets || []).length ? `<button class="button button-secondary button-small" type="button" data-action="package-assets" data-id="${item.package_id}">${icon("images")} 查看素材 ${(item.media_assets || []).length}</button>` : ""}<button class="icon-button detail-icon-button" title="查看完整详情" aria-label="查看完整详情" data-action="package-page-detail" data-id="${item.package_id}">${icon("maximize-2")}</button></div></header><div class="package-modules"><section class="package-module package-module-title"><h3>标题</h3><div class="title-list">${titleCells}</div></section><section class="package-module package-module-cover"><h3>封面提示词与成品</h3><div class="cover-list">${coverCells}</div></section><section class="package-module package-module-text"><h3>发布说明与播放列表</h3><div class="description-pair">${descriptionCell}${readCell("中文对照", presentation.chinese_description, "description-translation-cell")}</div>${playlistList}</section><section class="package-module package-module-community"><h3>社群文案与成品</h3><div class="community-list">${communityCells || `<span class="module-empty">${item.community_count > 0 ? `社群待生成（${item.community_count} 套）` : "无需社群内容"}</span>`}</div></section></div></article></div>`;
   }
   async function showPackages() {
     const actor = auth.current();
@@ -1995,16 +2012,16 @@
     const tracked = (type, outputId) => outputId ? { type, id: outputId, copied: copiedKeys.has(`${type}:${outputId}`) } : null;
     const titleGroups = [1, 2, 3].map(number => {
       const title = titleMap[number], cover45 = title ? coverMap.get(`${title.id}:4:5`) : null, cover169 = title ? coverMap.get(`${title.id}:16:9`) : null;
-      return `<div class="detail-result-group"><h2>标题 ${number}${title?.core_phrase ? `<span>${esc(title.core_phrase)}</span>` : ""}</h2>${fullOutputField("标题", title?.localized_title, id, `detail-title-${number}`, true, tracked("title", title?.id))}${fullOutputField("标题翻译", title?.chinese_translation, id, `detail-title-translation-${number}`, false)}<div class="package-image-prompt-target" data-missing-role="封面${number}">${window.ZhijuPackagePresentation.hasCoverPrompt(cover45) ? fullOutputField("4:5 封面提示词", cover45?.creative_prompt, id, `detail-cover-${number}-45`, true, tracked("cover", cover45?.id)) : ""}${fullOutputField("16:9 封面提示词", cover169?.creative_prompt, id, `detail-cover-${number}-169`, true, tracked("cover", cover169?.id), "出图词未生成")}<div class="package-detail-assets">${packageAssetTile(mediaMap.get(cover169?.asset_id), `封面${number}`)}</div></div></div>`;
+      return `<div class="detail-result-group"><h2>标题 ${number}${title?.core_phrase ? `<span>${esc(title.core_phrase)}</span>` : ""}</h2>${fullOutputField("标题", title?.localized_title, id, `detail-title-${number}`, true, tracked("title", title?.id))}${fullOutputField("标题翻译", title?.chinese_translation, id, `detail-title-translation-${number}`, false)}<div class="package-image-prompt-target" data-missing-role="封面${number}">${window.ZhijuPackagePresentation.hasCoverPrompt(cover45) ? fullOutputField("4:5 封面提示词", cover45?.creative_prompt, id, `detail-cover-${number}-45`, true, tracked("cover", cover45?.id)) : ""}${fullOutputField("16:9 封面提示词", cover169?.creative_prompt, id, `detail-cover-${number}-169`, true, tracked("cover", cover169?.id), "出图词未生成")}<div class="package-detail-assets">${packageAssetTile(mediaMap.get(cover169?.asset_id), `封面${number}`, item, `标题${number}`)}</div></div></div>`;
     }).join("");
     const community = (item.community_posts || []).map(post => {
       const imageAssets = (post.asset_ids || []).map(assetId => mediaMap.get(assetId)).filter(Boolean);
-      return `<div class="detail-result-group"><h2>社群 ${post.sequence_number}</h2><p>社群预约：${packageScheduleTime(post.planned_utc_time, item.channel_timezone)}</p>${fullOutputField("社群文案", post.localized_text, id, `detail-community-${post.sequence_number}`, true, tracked("community_text", post.id))}${fullOutputField("社群文案中文对照", post.chinese_translation, id, `detail-community-translation-${post.sequence_number}`, false)}<div class="package-image-prompt-target" data-missing-role="社群${post.sequence_number}">${fullOutputField("社群图提示词", post.image_prompt, id, `detail-community-image-${post.sequence_number}`, true, tracked("community_image", post.id), "出图词未生成")}<div class="package-detail-assets">${imageAssets.length ? imageAssets.map((asset, assetIndex) => packageAssetTile(asset, `社群${post.sequence_number}${imageAssets.length > 1 ? `-${assetIndex + 1}` : ""}`)).join("") : packageAssetTile(null, `社群${post.sequence_number}`)}</div></div></div>`;
+      return `<div class="detail-result-group"><h2>社群 ${post.sequence_number}</h2><p>社群预约：${packageScheduleTime(post.planned_utc_time, item.channel_timezone)}</p>${fullOutputField("社群文案", post.localized_text, id, `detail-community-${post.sequence_number}`, true, tracked("community_text", post.id))}${fullOutputField("社群文案中文对照", post.chinese_translation, id, `detail-community-translation-${post.sequence_number}`, false)}<div class="package-image-prompt-target" data-missing-role="社群${post.sequence_number}">${fullOutputField("社群图提示词", post.image_prompt, id, `detail-community-image-${post.sequence_number}`, true, tracked("community_image", post.id), "出图词未生成")}<div class="package-detail-assets">${imageAssets.length ? imageAssets.map((asset, assetIndex) => packageAssetTile(asset, `社群${post.sequence_number}${imageAssets.length > 1 ? `-${assetIndex + 1}` : ""}`, item)).join("") : packageAssetTile(null, `社群${post.sequence_number}`)}</div></div></div>`;
     }).join("");
     const returnAction = state.packageDetailOrigin?.view === "media" ? "back-media-assets" : "back-packages";
     const returnLabel = state.packageDetailOrigin?.view === "media" ? "返回素材列表" : "返回运营包列表";
     const missingBanner = missingTargets.length ? `<section class="package-missing-linkage"><div><strong>当前缺图</strong><span>点击缺图项可定位对应出图词</span></div><div class="package-missing-linkage-actions">${missingTargets.map(target => `<button class="media-missing-status" type="button" data-action="focus-missing-prompt" data-role="${esc(target.role)}">${esc(target.role)}</button>`).join("")}</div></section>` : "";
-    root.innerHTML = `<div class="page-stack"><div class="detail-page-toolbar"><button class="button button-secondary" data-action="${returnAction}">${icon("arrow-left")} ${returnLabel}</button><div class="toolbar-spacer"></div>${(item.media_assets || []).length ? `<button class="button button-secondary" data-action="package-assets" data-id="${item.package_id}">${icon("images")} 查看全部素材 ${(item.media_assets || []).length}</button>` : ""}${tag(item.package_status)}</div>${missingBanner}<section class="package-summary"><div><span>频道</span><strong>${esc(item.channel_name)}</strong></div><div><span>Video ID</span><strong class="mono">${esc(item.youtube_video_id || "—")}</strong></div><div><span>视频预约（生产日期 ${esc(item.production_date || "—")}）</span><strong>${packageScheduleTime(item.planned_utc_time, item.channel_timezone)}</strong></div><div><span>播放列表</span><strong>${esc(item.playlist_name || "—")}</strong></div></section>${titleGroups}<div class="detail-result-group"><h2>说明与播放列表</h2>${fullOutputField("播放列表", item.playlist_name, id, "detail-playlist", false)}${fullOutputField("说明", item.description?.localized_text, id, "detail-description", true, tracked("description", item.description?.id))}${fullOutputField("说明翻译", item.description?.chinese_translation, id, "detail-description-translation", false)}${fullOutputField("置顶评论", item.description?.pinned_comment, id, "detail-pinned-comment")}</div>${community || `<div class="section">${empty(item.community_count > 0 ? "社群待生成" : "无需社群内容", item.community_count > 0 ? `正在补产 ${item.community_count} 套社群内容。` : "此运营包没有社群生产要求。")}</div>`}</div>`;
+    root.innerHTML = `<div class="page-stack"><div class="detail-page-toolbar"><button class="button button-secondary" data-action="${returnAction}">${icon("arrow-left")} ${returnLabel}</button><div class="toolbar-spacer"></div>${packageImageClearButton(item)}${(item.media_assets || []).length ? `<button class="button button-secondary" data-action="package-assets" data-id="${item.package_id}">${icon("images")} 查看全部素材 ${(item.media_assets || []).length}</button>` : ""}${tag(item.package_status)}</div>${missingBanner}<section class="package-summary"><div><span>频道</span><strong>${esc(item.channel_name)}</strong></div><div><span>档位 / Video ID</span><strong>${esc(packageSlot(item))} · ${esc(item.youtube_video_id || "—")}</strong></div><div><span>视频预约（生产日期 ${esc(item.production_date || "—")}）</span><strong>${packageScheduleTime(item.planned_utc_time, item.channel_timezone)}</strong></div><div><span>播放列表</span><strong>${esc(item.playlist_name || "—")}</strong></div></section>${titleGroups}<div class="detail-result-group"><h2>说明与播放列表</h2>${fullOutputField("播放列表", item.playlist_name, id, "detail-playlist", false)}${fullOutputField("说明", item.description?.localized_text, id, "detail-description", true, tracked("description", item.description?.id))}${fullOutputField("说明翻译", item.description?.chinese_translation, id, "detail-description-translation", false)}${fullOutputField("置顶评论", item.description?.pinned_comment, id, "detail-pinned-comment")}</div>${community || `<div class="section">${empty(item.community_count > 0 ? "社群待生成" : "无需社群内容", item.community_count > 0 ? `正在补产 ${item.community_count} 套社群内容。` : "此运营包没有社群生产要求。")}</div>`}</div>`;
     renderIcons();
     if (missingTargets[0]) requestAnimationFrame(() => focusMissingPackagePrompt(missingTargets[0].role, "auto"));
   }
@@ -3741,26 +3758,54 @@
           renderMediaViewer();
         }
       }
+      else if (action === "clear-package-images") {
+        if (!window.showDirectoryPicker) throw new Error("请使用支持选择本地目录的 Chrome 或 Edge 清理图片");
+        const revision = auth.capture();
+        button.disabled = true;
+        try {
+          const directory = await packageImageDirectory();
+          if (!auth.isCurrent(revision)) return;
+          const count = await navigator.locks.request("zhiju-package-images", () =>
+            packageImages.clear(directory, id, total => auth.isCurrent(revision) &&
+              window.confirm(`清理《${button.dataset.title}》下载的 ${total} 张图片？`)));
+          if (count !== null) notify(count ? `已清理 ${count} 张本地图片` : "此运营包没有可清理的本地下载图片");
+        } finally { button.disabled = false; }
+      }
       else if (action === "reveal-media-asset") {
         if (state.deployment === "cloud") {
           const revision = auth.capture();
           button.disabled = true;
           try {
+            const packageTile = Boolean(button.dataset.downloadLabel);
+            const directory = packageTile && window.showDirectoryPicker ? await packageImageDirectory() : null;
+            if (!auth.isCurrent(revision)) return;
             const { blob, contentDisposition } = await api(`/media-assets/${encodeURIComponent(id)}/content?download=true`, {responseType: "blob", expectedRevision: revision});
             if (!blob.size) throw new Error("下载失败：原图内容为空");
             const encodedName = contentDisposition.match(/filename\*=utf-8''([^;]+)/i)?.[1];
-            const filename = encodedName ? decodeURIComponent(encodedName) : contentDisposition.match(/filename="([^"]+)"/i)?.[1] || `${id}.${blob.type === "image/jpeg" ? "jpg" : "png"}`;
-            const url = URL.createObjectURL(blob), link = document.createElement("a");
-            link.href = url; link.download = filename; document.body.appendChild(link); link.click(); link.remove();
-            setTimeout(() => URL.revokeObjectURL(url), 60000);
-            notify("原图已交给浏览器下载");
+            const originalName = encodedName ? decodeURIComponent(encodedName) : contentDisposition.match(/filename="([^"]+)"/i)?.[1] || `${id}.${blob.type.split("/")[1] || "png"}`;
+            const filename = packageTile ? packageImages.downloadFilename(
+              button.dataset.channelName, button.dataset.slotName, button.dataset.downloadLabel, originalName,
+            ) : originalName;
+            if (directory) {
+              const saved = await navigator.locks.request("zhiju-package-images", () => {
+                if (!auth.isCurrent(revision)) return null;
+                return packageImages.save(directory, button.dataset.packageId, id, filename, blob);
+              });
+              if (!saved || !auth.isCurrent(revision)) return;
+              notify(`已保存到「智矩运营包」：${saved}`);
+            } else {
+              const url = URL.createObjectURL(blob), link = document.createElement("a");
+              link.href = url; link.download = filename; document.body.appendChild(link); link.click(); link.remove();
+              setTimeout(() => URL.revokeObjectURL(url), 60000);
+              notify("原图已交给浏览器下载");
+            }
             try {
               const result = await api(`/media-assets/${encodeURIComponent(id)}/download-complete`, {method: "POST", expectedRevision: revision});
               state.packageItems.forEach(item => (item.media_assets || []).forEach(asset => { if (asset.id === id) asset.downloaded_at = result.downloaded_at; }));
               document.querySelectorAll('.package-asset-link[data-id]').forEach(tile => {
                 if (tile.dataset.id === id) { const status = tile.querySelector(".asset-download-status"); if (status) status.hidden = false; }
               });
-            } catch (error) { if (auth.isCurrent(revision)) notify(`原图已交给浏览器，但下载状态未保存：${error.message}`, true); }
+            } catch (error) { if (auth.isCurrent(revision)) notify(`原图已下载，但下载状态未保存：${error.message}`, true); }
           } finally { button.disabled = false; }
           return;
         }

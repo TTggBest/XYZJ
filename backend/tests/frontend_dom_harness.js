@@ -36,6 +36,7 @@ function start(root, auth, fetcher, browserGlobals = {}) {
     ZhijuAuthState: auth, ZhijuAccountCenter: require(root + "/assets/account-center.js"),
     ZhijuOperationsPageData: require(root + "/assets/operations-page-data.js"),
     ZhijuPackagePresentation: require(root + "/assets/package-presentation.js"),
+    ZhijuPackageImageDownloads: require(root + "/assets/package-image-downloads.js"),
     ZhijuRuntimeViewState: require(root + "/assets/runtime-view-state.js"), innerWidth: 1280, innerHeight: 800, scrollY: 0,
     location: { origin: "http://fixture" }, scrollTo() {}, scrollBy() {},
   }, windowOverrides);

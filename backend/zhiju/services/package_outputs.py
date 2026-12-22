@@ -804,7 +804,8 @@ def list_package_operation_overview(
         package_covers = covers.get(package.id, [])
         package_description = descriptions.get(package.id)
         package_communities = sorted(communities.get(package.id, []), key=lambda item: item.sequence_number)
-        publish_slot = require_tenant_entity(session, ChannelPublishSlot, task.publish_slot_id) if task.publish_slot_id else None
+        slot_id = schedule.publish_slot_id if schedule else work_order.publish_slot_id or task.publish_slot_id
+        publish_slot = require_tenant_entity(session, ChannelPublishSlot, slot_id) if slot_id else None
         planned_local_time, planned_utc_time, channel_timezone = publish_timing(schedule, task, publish_slot, channel)
         package_community_cells = [
             {
@@ -841,6 +842,8 @@ def list_package_operation_overview(
             "planned_local_time": planned_local_time,
             "planned_utc_time": planned_utc_time,
             "channel_timezone": channel_timezone,
+            "slot_type": publish_slot.slot_type if publish_slot else None,
+            "slot_number": publish_slot.slot_number if publish_slot else None,
             "channel_id": channel.id,
             "channel_name": channel.operational_name or channel.original_name,
             "channel_original_name": channel.original_name,

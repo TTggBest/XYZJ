@@ -497,6 +497,7 @@ const item=(id,label,portraitPrompt)=>{
  const covers=titles.map(title=>({id:title.id+'-wide',title_id:title.id,aspect_ratio:'16:9',creative_prompt:'横版提示词',asset_id:title.id+'-asset'}));
  covers.push({id:id+'-portrait',title_id:titles[0].id,aspect_ratio:'4:5',creative_prompt:portraitPrompt});
  return {package_id:id,channel_id:'c1',channel_name:'频道',chinese_title:id,source_complete:true,
+  slot_type:id==='wide'?'main':'aux',slot_number:id==='wide'?1:2,
   workflow_version:{label,revision:1},titles,covers,
   media_assets:titles.map(title=>({id:title.id+'-asset',asset_role:'thumbnail',status:'ready'})),
   copied_keys:covers.slice(0,3).map(cover=>'cover:'+cover.id),copy_status:'completed',community_count:0};
@@ -525,6 +526,9 @@ assert.equal((markup().match(/class="cover-pair is-wide-only"/g)||[]).length,5);
 assert.equal((markup().match(/>4:5</g)||[]).length,1);
 assert.doesNotMatch(markup(),/data-output-id="wide-portrait"/);
 assert.match(markup(),/data-output-id="mixed-portrait"/);
+assert.match(markup(),/>主档<\/span>/);
+assert.match(markup(),/>辅2档<\/span>/);
+assert.match(markup(),/data-slot-name="辅2" data-download-label="标题1"/);
 for (const id of ['wide','mixed']){
  const button={dataset:{action:'package-page-detail',id},closest:()=>null};
  await page.document.emit('click',{target:{closest:s=>s==='[data-action]'?button:null}});

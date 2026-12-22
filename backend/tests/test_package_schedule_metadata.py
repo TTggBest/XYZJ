@@ -26,7 +26,7 @@ def test_community_uses_actual_video_slot_and_overview_exposes_unambiguous_utc(s
                 (1, datetime(2026,10,26,13), datetime(2026,10,26,17), datetime(2026,10,27,1)),
                 (2, datetime(2026,10,26,21), datetime(2026,10,27,1), datetime(2026,10,27,9))]:
                 s.add(ChannelScheduleEntry(id=f"schedule-{number}", channel_id=channel.id,
-                    drama_id="drama-a", publish_slot_id=f"historical-{number}", publish_date=date(2026,10,26),
+                    drama_id="drama-a", publish_slot_id="slot-a" if number == 1 else "historical-2", publish_date=date(2026,10,26),
                     planned_local_time=local, planned_utc_time=utc, planned_beijing_time=beijing,
                     source_type="feishu", idempotency_key=f"schedule-{number}"))
             task.schedule_id = "schedule-1"
@@ -39,6 +39,7 @@ def test_community_uses_actual_video_slot_and_overview_exposes_unambiguous_utc(s
             "sequence_number": 1, "language": "en", "localized_text": "Keep this copy"}]))
         item = list_package_operation_overview(s)[0]
         assert item["channel_timezone"] == "America/New_York"
+        assert (item["slot_type"], item["slot_number"]) == ("aux", 1)
         assert item["planned_utc_time"].isoformat() == "2026-10-26T17:00:00+00:00"
         assert item["community_posts"][0]["planned_utc_time"].isoformat() == "2026-10-26T19:00:00+00:00"
         assert item["community_posts"][0]["localized_text"] == "Keep this copy"

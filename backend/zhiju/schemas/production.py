@@ -497,6 +497,8 @@ class PackageOperationOverview(BaseModel):
     planned_local_time: datetime | None
     planned_utc_time: datetime | None = None
     channel_timezone: str | None = None
+    slot_type: Literal["main", "aux"] | None = None
+    slot_number: int | None = None
     channel_id: str
     channel_name: str
     channel_original_name: str
