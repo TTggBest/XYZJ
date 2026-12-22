@@ -1747,7 +1747,7 @@
       : "";
   }
   async function choosePackageImageDirectory() {
-    if (!window.confirm("下载和清理共用同一目录。请选择「下载」下的普通子文件夹，图片将保存到它下面的「智矩运营包」文件夹。")) return;
+    if (!window.confirm("下载和清理共用同一目录。请选择「下载」下的普通子文件夹，图片将直接保存到选中的文件夹。")) return;
     try {
       packageImageDirectory = await packageImages.selectDirectory(window.showDirectoryPicker.bind(window));
     } catch (error) {
@@ -3795,7 +3795,7 @@
           const directory = await getPackageImageDirectory();
           if (!auth.isCurrent(revision)) return;
           const count = await navigator.locks.request("zhiju-package-images", () =>
-            packageImages.clear(directory, id, total => auth.isCurrent(revision) &&
+            packageImages.clear(window.indexedDB, directory, id, total => auth.isCurrent(revision) &&
               window.confirm(`清理《${button.dataset.title}》下载的 ${total} 张图片？`)));
           if (count !== null) notify(count ? `已清理 ${count} 张本地图片` : "此运营包没有可清理的本地下载图片");
         } finally { button.disabled = false; }
@@ -3820,14 +3820,14 @@
               try {
                 saved = await navigator.locks.request("zhiju-package-images", () => {
                   if (!auth.isCurrent(revision)) return null;
-                  return packageImages.save(directory, button.dataset.packageId, id, filename, blob);
+                  return packageImages.save(window.indexedDB, directory, button.dataset.packageId, id, filename, blob);
                 });
               } catch (error) {
                 if (!["NotAllowedError", "SecurityError", "NotFoundError"].includes(error.name)) throw error;
                 throw new Error("无法写入图片目录，请点击「设置图片目录」重新授权");
               }
               if (!saved || !auth.isCurrent(revision)) return;
-              notify(`已保存到「智矩运营包」：${saved}`);
+              notify(`已保存到「${directory.name}」：${saved}`);
             } else {
               const url = URL.createObjectURL(blob), link = document.createElement("a");
               link.href = url; link.download = filename; document.body.appendChild(link); link.click(); link.remove();

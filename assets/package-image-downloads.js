@@ -18,22 +18,28 @@
   }
 
   async function selectDirectory(pickDirectory) {
-    const selected = await pickDirectory({ id: "zhiju-package-images", mode: "readwrite", startIn: "downloads" });
-    return selected.getDirectoryHandle("智矩运营包", { create: true });
+    return pickDirectory({ id: "zhiju-package-images", mode: "readwrite", startIn: "downloads" });
   }
 
-  async function storedDirectory(indexedDB, directory) {
+  function storedDirectory(indexedDB, directory) {
+    return storage(indexedDB, "settings", "directory", directory);
+  }
+
+  async function storage(indexedDB, table, key, value) {
     const db = await new Promise((resolve, reject) => {
-      const request = indexedDB.open("zhiju-package-images", 1);
-      request.onupgradeneeded = () => request.result.createObjectStore("settings");
+      const request = indexedDB.open("zhiju-package-images", 2);
+      request.onupgradeneeded = event => {
+        if (event.oldVersion === 0) request.result.createObjectStore("settings");
+        request.result.createObjectStore("records");
+      };
       request.onsuccess = () => resolve(request.result);
       request.onerror = () => reject(request.error);
     });
     try {
       return await new Promise((resolve, reject) => {
-        const transaction = db.transaction("settings", directory ? "readwrite" : "readonly");
-        const store = transaction.objectStore("settings");
-        const request = directory ? store.put(directory, "directory") : store.get("directory");
+        const transaction = db.transaction(table, value ? "readwrite" : "readonly");
+        const store = transaction.objectStore(table);
+        const request = value ? store.put(value, key) : store.get(key);
         transaction.oncomplete = () => resolve(request.result);
         transaction.onabort = () => reject(transaction.error);
       });
@@ -62,22 +68,36 @@
     }
   }
 
-  async function packageRecords(directory, key) {
-    const records = await directory.getDirectoryHandle("下载记录", { create: true });
-    const handle = await findFile(records, `${key}.json`);
-    const entries = handle ? JSON.parse(await (await handle.getFile()).text()) : {};
-    const store = async () => writeFile(
-      handle || await records.getFileHandle(`${key}.json`, { create: true }), JSON.stringify(entries),
-    );
-    return { entries, store };
+  async function packageRecords(indexedDB, directory, key) {
+    const groups = await storage(indexedDB, "records", key) || [];
+    let current;
+    for (const group of groups) {
+      if (await directory.isSameEntry(group.directory)) {
+        current = group;
+        break;
+      }
+    }
+    if (!current) {
+      let entries = {};
+      try {
+        const legacy = await directory.getDirectoryHandle("下载记录");
+        const handle = await findFile(legacy, `${key}.json`);
+        if (handle) entries = JSON.parse(await (await handle.getFile()).text());
+      } catch (error) {
+        if (error.name !== "NotFoundError") throw error;
+      }
+      current = { directory, entries };
+      groups.push(current);
+    }
+    return { entries: current.entries, store: () => storage(indexedDB, "records", key, groups) };
   }
 
   function matchesFile(file, record) {
     return file.size === record.size && file.lastModified === record.lastModified;
   }
 
-  async function save(directory, key, assetId, name, blob) {
-    const { entries, store } = await packageRecords(directory, key);
+  async function save(indexedDB, directory, key, assetId, name, blob) {
+    const { entries, store } = await packageRecords(indexedDB, directory, key);
     const previous = entries[assetId];
     let filename = previous?.name || name;
     let handle = await findFile(directory, filename);
@@ -96,8 +116,8 @@
     return filename;
   }
 
-  async function clear(directory, key, confirm) {
-    const { entries, store } = await packageRecords(directory, key);
+  async function clear(indexedDB, directory, key, confirm) {
+    const { entries, store } = await packageRecords(indexedDB, directory, key);
     const candidates = [];
     for (const [assetId, record] of Object.entries(entries)) {
       const handle = await findFile(directory, record.name);
