@@ -640,10 +640,31 @@ def mark_package_output_copied(session: Session, package_id: str, payload: Packa
     return get_package_copy_progress(session, package_id)
 
 
+def package_progress_complete(item):
+    """Match the operations list's completion checks for the persisted package."""
+    if not item["source_complete"] or item["copy_status"] != "completed":
+        return False
+    titles = item["titles"]
+    if [title.variant_number for title in titles] != [1, 2, 3]:
+        return False
+    covers = item["covers"]
+    logos = [cover for cover in covers if cover.aspect_ratio == "16:9"
+             and any(title.id == cover.title_id for title in titles)]
+    ready = {asset.id for asset in item["media_assets"] if asset.asset_role == "thumbnail"}
+    return (
+        len(logos) == 3
+        and len({cover.title_id for cover in logos}) == 3
+        and all((cover.creative_prompt or "").strip() and cover.asset_id in ready for cover in logos)
+        and len(item["community_posts"]) == item["community_count"]
+        and all(post["image_prompt"] for post in item["community_posts"])
+    )
+
+
 def list_package_operation_overview(
     session: Session,
     *,
     production_date: date | None = None,
+    production_range: tuple[date, date] | None = None,
     channel_id: str | None = None,
     package_status: str | None = None,
 ) -> list[dict[str, object]]:
@@ -666,6 +687,8 @@ def list_package_operation_overview(
     )
     if production_date:
         statement = statement.where(WorkOrder.production_date == production_date)
+    if production_range:
+        statement = statement.where(WorkOrder.production_date.between(*production_range))
     if channel_id:
         statement = statement.where(OperationPackage.channel_id == channel_id)
     if package_status:

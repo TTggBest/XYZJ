@@ -1169,7 +1169,7 @@
   const calendarLabels = {
     schedule: ["没有排期", "部分频道排期", "全部频道排期", "排期报错"],
     workorder: ["没有工单", "工单未全部完成", "全部工单完成", "工单报错"],
-    package: ["没有运营包", "运营包未全部上传", "全部运营包已上传", "运营包报错"],
+    package: ["没有运营包", "运营包未全部完成", "全部运营包已完成", "运营包报错"],
   };
   const calendarStates = ["empty", "partial", "complete", "error"];
   function operationalDatePicker(kind, label, id) {

@@ -6,7 +6,10 @@ from test_v14_runs import store
 from zhiju.app import create_app
 from zhiju.auth_context import get_tenant_db
 from zhiju.database import TenantSession
-from zhiju.models import Channel, ChannelScheduleEntry, OperationPackage, WorkOrder
+from zhiju.models import (
+    Channel, ChannelScheduleEntry, MediaAsset, OperationPackage, PackageCoverVariant,
+    PackageDescription, PackageOutputCopyState, PackageTitle, WorkOrder,
+)
 from zhiju.models.schedule_plan import ChannelSchedulePlan
 from zhiju.services.day_status import calendar_status
 
@@ -64,6 +67,33 @@ def test_production_calendar_uses_actual_completion_and_latest_package(store):
     with TenantSession(store, info={"tenant_id": "tenant-a"}) as session:
         session.get(WorkOrder, "work-a").status = "completed"
         session.get(OperationPackage, "package-a").status = "delivered"
+        session.commit()
+    assert status("workorder") == "complete"
+    assert status("package") == "partial"
+
+    with TenantSession(store, info={"tenant_id": "tenant-a"}) as session:
+        session.get(WorkOrder, "work-a").community_count = 0
+        session.get(OperationPackage, "package-a").status = "review_pending"
+        copied_outputs = [("description", "description")]
+        session.add(PackageDescription(
+            id="description", package_id="package-a", version_number=1, language="tr", localized_text="详情",
+        ))
+        for number in (1, 2, 3):
+            title_id, cover_id, asset_id = f"title-{number}", f"cover-{number}", f"logo-{number}"
+            session.add_all([
+                PackageTitle(id=title_id, package_id="package-a", variant_number=number, localized_title="标题"),
+                PackageCoverVariant(id=cover_id, package_id="package-a", title_id=title_id,
+                                    aspect_ratio="16:9", creative_prompt="封面提示词", asset_id=asset_id),
+                MediaAsset(id=asset_id, operation_package_id="package-a", storage_provider="local",
+                           storage_key=asset_id, asset_type="image", asset_role="thumbnail", status="ready",
+                           sha256="0" * 64, file_size_bytes=1),
+            ])
+            copied_outputs.extend([("title", title_id), ("cover", cover_id)])
+        session.add_all([
+            PackageOutputCopyState(package_id="package-a", output_type=kind, output_id=output_id,
+                                   copied_at=datetime(2026, 10, 17))
+            for kind, output_id in copied_outputs
+        ])
         session.commit()
     assert status("workorder") == status("package") == "complete"
     with TenantSession(store, info={"tenant_id": "tenant-a"}) as session:

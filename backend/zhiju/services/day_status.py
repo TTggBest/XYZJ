@@ -3,7 +3,7 @@ from datetime import date, datetime, time, timedelta
 
 from sqlalchemy import case, func, select
 
-from zhiju.models import Channel, ChannelScheduleEntry, OperationPackage, OperationTask, WorkOrder
+from zhiju.models import Channel, ChannelScheduleEntry, OperationTask, WorkOrder
 from zhiju.models.schedule_plan import ChannelSchedulePlan
 from zhiju.models.v14 import V14Run
 
@@ -21,32 +21,19 @@ def calendar_status(session, kind, start, end):
     if kind == "schedule":
         return _schedule_status(session, days, start, end)
 
-    if kind == "workorder":
-        rows = session.execute(
-            select(OperationTask.task_date, case(
-                (V14Run.status.in_(("interrupted", "needs_user_review")), "failed"),
-                else_=func.coalesce(WorkOrder.status, OperationTask.status),
-            ))
-            .outerjoin(WorkOrder, WorkOrder.task_id == OperationTask.id)
-            .outerjoin(V14Run, V14Run.work_order_id == WorkOrder.id)
-            .where(OperationTask.task_date.between(start, end), OperationTask.status != "cancelled",
-                   (WorkOrder.id.is_(None) | (WorkOrder.status != "cancelled")))
-        )
-        complete = "completed"
-    else:
-        latest_version = (
-            select(func.max(OperationPackage.version_number))
-            .where(OperationPackage.work_order_id == WorkOrder.id)
-            .correlate(WorkOrder).scalar_subquery()
-        )
-        rows = session.execute(
-            select(WorkOrder.production_date, OperationPackage.status)
-            .outerjoin(OperationPackage, (OperationPackage.work_order_id == WorkOrder.id)
-                       & (OperationPackage.version_number == latest_version)
-                       & (OperationPackage.status != "archived"))
-            .where(WorkOrder.production_date.between(start, end), WorkOrder.status != "cancelled")
-        )
-        complete = "delivered"
+    if kind == "package":
+        return _package_status(session, days, start, end)
+    rows = session.execute(
+        select(OperationTask.task_date, case(
+            (V14Run.status.in_(("interrupted", "needs_user_review")), "failed"),
+            else_=func.coalesce(WorkOrder.status, OperationTask.status),
+        ))
+        .outerjoin(WorkOrder, WorkOrder.task_id == OperationTask.id)
+        .outerjoin(V14Run, V14Run.work_order_id == WorkOrder.id)
+        .where(OperationTask.task_date.between(start, end), OperationTask.status != "cancelled",
+               (WorkOrder.id.is_(None) | (WorkOrder.status != "cancelled")))
+    )
+    complete = "completed"
 
     daily = defaultdict(list)
     for day, status in rows:
@@ -55,6 +42,29 @@ def calendar_status(session, kind, start, end):
         day.isoformat(): _status(
             sum(value is not None for value in daily[day]), daily[day].count(complete),
             len(daily[day]), "failed" in daily[day],
+        )
+        for day in days
+    }
+
+
+def _package_status(session, days, start, end):
+    from zhiju.services.package_outputs import list_package_operation_overview, package_progress_complete
+
+    daily = defaultdict(dict)
+    for item in list_package_operation_overview(session, production_range=(start, end)):
+        if item["package_status"] != "archived" and item["work_order_status"] != "cancelled":
+            daily[item["production_date"]][item["package_id"]] = item
+
+    expected = dict(session.execute(
+        select(OperationTask.task_date, func.count(OperationTask.id))
+        .where(OperationTask.task_date.between(start, end), OperationTask.status != "cancelled")
+        .group_by(OperationTask.task_date)
+    ).all())
+    return {
+        day.isoformat(): _status(
+            len(daily[day]), sum(package_progress_complete(item) for item in daily[day].values()),
+            max(len(daily[day]), expected.get(day, 0)),
+            any(item["package_status"] == "failed" for item in daily[day].values()),
         )
         for day in days
     }
