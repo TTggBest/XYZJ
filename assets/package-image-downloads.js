@@ -18,8 +18,28 @@
   }
 
   async function selectDirectory(pickDirectory) {
-    const selected = await pickDirectory({ id: "zhiju-package-images", mode: "readwrite", startIn: "documents" });
+    const selected = await pickDirectory({ id: "zhiju-package-images", mode: "readwrite", startIn: "downloads" });
     return selected.getDirectoryHandle("智矩运营包", { create: true });
+  }
+
+  async function storedDirectory(indexedDB, directory) {
+    const db = await new Promise((resolve, reject) => {
+      const request = indexedDB.open("zhiju-package-images", 1);
+      request.onupgradeneeded = () => request.result.createObjectStore("settings");
+      request.onsuccess = () => resolve(request.result);
+      request.onerror = () => reject(request.error);
+    });
+    try {
+      return await new Promise((resolve, reject) => {
+        const transaction = db.transaction("settings", directory ? "readwrite" : "readonly");
+        const store = transaction.objectStore("settings");
+        const request = directory ? store.put(directory, "directory") : store.get("directory");
+        transaction.oncomplete = () => resolve(request.result);
+        transaction.onabort = () => reject(transaction.error);
+      });
+    } finally {
+      db.close();
+    }
   }
 
   async function findFile(directory, name) {
@@ -98,5 +118,5 @@
     return removed;
   }
 
-  return { slotName, downloadFilename, selectDirectory, save, clear };
+  return { slotName, downloadFilename, selectDirectory, storedDirectory, save, clear };
 });

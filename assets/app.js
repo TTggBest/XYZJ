@@ -1736,19 +1736,39 @@
   }
   const packageImages = window.ZhijuPackageImageDownloads;
   let packageImageDirectory;
+  const packageImageDirectoryReady = window.showDirectoryPicker && window.indexedDB
+    ? packageImages.storedDirectory(window.indexedDB).then(directory => {
+        packageImageDirectory ||= directory;
+      }).catch(() => {})
+    : Promise.resolve();
   function packageImageDirectoryButton() {
     return state.deployment === "cloud" && window.showDirectoryPicker
-      ? '<button class="button button-secondary button-small" type="button" data-action="set-package-image-directory">设置图片目录</button>'
+      ? '<button class="button button-secondary button-small" type="button" data-action="set-package-image-directory" title="下载和清理共用此目录">设置图片目录</button>'
       : "";
   }
   async function choosePackageImageDirectory() {
+    if (!window.confirm("下载和清理共用同一目录。请选择「下载」下的普通子文件夹，图片将保存到它下面的「智矩运营包」文件夹。")) return;
     try {
       packageImageDirectory = await packageImages.selectDirectory(window.showDirectoryPicker.bind(window));
-      notify("图片目录已设置，本页后续下载可一键清理");
     } catch (error) {
       if (error.name !== "AbortError") {
-        notify("无法使用这个目录。请新建一个普通子文件夹后再选择，原图仍可直接下载。", true);
+        notify("无法使用这个目录。请在「下载」下新建并选择一个普通子文件夹。", true);
       }
+      return;
+    }
+    try {
+      await packageImages.storedDirectory(window.indexedDB, packageImageDirectory);
+      notify("图片目录已保存，下载和清理将使用同一个目录");
+    } catch {
+      notify("本页已设置图片目录，刷新后需要重新设置。", true);
+    }
+  }
+  async function getPackageImageDirectory() {
+    if (!window.showDirectoryPicker) throw new Error("请使用支持选择本地目录的 Chrome 或 Edge");
+    await packageImageDirectoryReady;
+    if (!packageImageDirectory) throw new Error("请先点击「设置图片目录」，下载和清理将使用同一个目录");
+    if (await packageImageDirectory.queryPermission({ mode: "readwrite" }) !== "granted") {
+      throw new Error("图片目录需要重新授权，请点击「设置图片目录」");
     }
     return packageImageDirectory;
   }
@@ -3769,12 +3789,11 @@
       }
       else if (action === "set-package-image-directory") await choosePackageImageDirectory();
       else if (action === "clear-package-images") {
-        if (!window.showDirectoryPicker) throw new Error("请使用支持选择本地目录的 Chrome 或 Edge 清理图片");
         const revision = auth.capture();
         button.disabled = true;
         try {
-          const directory = packageImageDirectory || await choosePackageImageDirectory();
-          if (!directory || !auth.isCurrent(revision)) return;
+          const directory = await getPackageImageDirectory();
+          if (!auth.isCurrent(revision)) return;
           const count = await navigator.locks.request("zhiju-package-images", () =>
             packageImages.clear(directory, id, total => auth.isCurrent(revision) &&
               window.confirm(`清理《${button.dataset.title}》下载的 ${total} 张图片？`)));
@@ -3787,7 +3806,7 @@
           button.disabled = true;
           try {
             const packageTile = Boolean(button.dataset.downloadLabel);
-            const directory = packageTile ? packageImageDirectory : null;
+            const directory = packageTile ? await getPackageImageDirectory() : null;
             if (!auth.isCurrent(revision)) return;
             const { blob, contentDisposition } = await api(`/media-assets/${encodeURIComponent(id)}/content?download=true`, {responseType: "blob", expectedRevision: revision});
             if (!blob.size) throw new Error("下载失败：原图内容为空");
@@ -3796,8 +3815,8 @@
             const filename = packageTile ? packageImages.downloadFilename(
               button.dataset.channelName, button.dataset.slotName, button.dataset.downloadLabel, originalName,
             ) : originalName;
-            let saved;
             if (directory) {
+              let saved;
               try {
                 saved = await navigator.locks.request("zhiju-package-images", () => {
                   if (!auth.isCurrent(revision)) return null;
@@ -3805,11 +3824,9 @@
                 });
               } catch (error) {
                 if (!["NotAllowedError", "SecurityError", "NotFoundError"].includes(error.name)) throw error;
-                if (packageImageDirectory === directory) packageImageDirectory = null;
+                throw new Error("无法写入图片目录，请点击「设置图片目录」重新授权");
               }
-            }
-            if (!auth.isCurrent(revision)) return;
-            if (saved) {
+              if (!saved || !auth.isCurrent(revision)) return;
               notify(`已保存到「智矩运营包」：${saved}`);
             } else {
               const url = URL.createObjectURL(blob), link = document.createElement("a");
