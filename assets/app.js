@@ -203,7 +203,21 @@
     el("loginStatus").textContent = message;
   }
   function closeAccountMenu() { el("accountMenu").hidden = true; el("accountButton").setAttribute("aria-expanded", "false"); }
+  let sessionHeartbeatTimer;
+  function scheduleSessionHeartbeat(revision = auth.capture()) {
+    clearTimeout(sessionHeartbeatTimer);
+    sessionHeartbeatTimer = setTimeout(async () => {
+      if (!auth.current() || !auth.isCurrent(revision)) return;
+      try {
+        await api("/auth/me", { expectedRevision: revision });
+      } catch {
+        // The shared API handler clears an expired session. Transient failures retry.
+      }
+      if (auth.current() && auth.isCurrent(revision)) scheduleSessionHeartbeat(revision);
+    }, 5 * 60 * 1000);
+  }
   function clearPageSession() {
+    clearTimeout(sessionHeartbeatTimer);
     clearTimeout(releaseReminderTimer);
     clearTimeout(releaseRefreshTimer);
     el("releaseReminderCount").hidden = true;
@@ -245,6 +259,7 @@
   }
   async function startApplication() {
     if (!auth.current()) return;
+    scheduleSessionHeartbeat();
     el("loginShell").hidden = true; el("appShell").hidden = false; renderAccount(); renderIcons();
     await Promise.all([checkHealth(), connectRealtime()]);
     if (!auth.current()) return;

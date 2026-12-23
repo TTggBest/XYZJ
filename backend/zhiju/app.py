@@ -9,7 +9,7 @@ from fastapi.responses import FileResponse, JSONResponse
 from fastapi.staticfiles import StaticFiles
 
 from zhiju import __version__
-from zhiju.api.auth import router as auth_router
+from zhiju.api.auth import _cookie_options, router as auth_router
 from zhiju.api.platform_admin import router as platform_admin_router, tenant_router as tenant_users_router
 from zhiju.api.xiaowu_sync import router as xiaowu_sync_router
 from zhiju.api.health import router as health_router
@@ -123,6 +123,10 @@ def create_app() -> FastAPI:
     @app.middleware("http")
     async def revalidate_frontend_files(request, call_next):
         response = await call_next(request)
+        expiry = getattr(request.state, "renewed_session_expiry", None)
+        if expiry is not None and response.status_code != 401:
+            response.set_cookie(value=request.cookies["zhiju_session"], expires=expiry,
+                                **_cookie_options(request, get_settings()))
         if request.url.path in {"/", "/assets/app.js", "/assets/styles.css"}:
             response.headers["Cache-Control"] = "no-cache"
         return response

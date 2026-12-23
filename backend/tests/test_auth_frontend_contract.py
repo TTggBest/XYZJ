@@ -556,6 +556,29 @@ async function switchCompany(page) {
 """
 
 
+def test_open_page_renews_session_without_interaction_and_stops_on_logout():
+    run_node(APP_FIXTURE + """
+const timers=new Map();let nextTimer=0;
+const page=start(process.argv[1],auth,async path=>{
+ paths.push(path);
+ if(path==='/api/v3/auth/logout')return new Response('{"status":"ok"}');
+ return defaultResponse(path);
+},{
+ setTimeout(callback,delay){const id=++nextTimer;timers.set(id,{callback,delay});return id;},
+ clearTimeout(id){timers.delete(id);}
+});
+const heartbeats=()=>[...timers].filter(([,timer])=>timer.delay===5*60*1000);
+await settle(page);
+assert.equal(paths.filter(path=>path==='/api/v3/auth/me').length,1);
+assert.equal(heartbeats().length,1);
+const [id,timer]=heartbeats()[0];timers.delete(id);await timer.callback();
+assert.equal(paths.filter(path=>path==='/api/v3/auth/me').length,2);
+assert.equal(heartbeats().length,1);
+await page.nodes.get('logoutButton').emit('click');
+assert.equal(heartbeats().length,0);
+""")
+
+
 def test_real_app_account_center_selects_company_before_showing_members_and_access_devices():
     run_node(APP_FIXTURE + """
 const page=start(process.argv[1],auth,async(path,options)=>{

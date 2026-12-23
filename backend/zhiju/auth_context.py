@@ -11,6 +11,7 @@ from sqlalchemy.orm import Session
 from zhiju.database import TenantSession, get_db, open_tenant_session
 from zhiju.models import (
     AppUser,
+    AuthEvent,
     AuthSession,
     Device,
     DeviceUserBinding,
@@ -20,6 +21,9 @@ from zhiju.models import (
     TenantMembership,
 )
 from zhiju.security import digest_token
+
+
+WEB_SESSION_LIFETIME = timedelta(hours=8)
 
 
 @dataclass(frozen=True)
@@ -120,13 +124,36 @@ def _resolve_principal(
         permissions=permissions,
         session_id=auth_session.id,
     )
-    if allow_heartbeat and _utc(auth_session.last_seen_at) <= now - timedelta(minutes=5):
-        # Own a short transaction; never commit the caller's unit of work.
-        with session.get_bind().engine.begin() as connection:
-            connection.execute(update(AuthSession).where(
-                AuthSession.id == auth_session.id,
-                AuthSession.last_seen_at <= now - timedelta(minutes=5),
-            ).values(last_seen_at=now))
+    if allow_heartbeat:
+        # Reissue an already extended expiry if the earlier response was interrupted.
+        if _utc(auth_session.expires_at) > _utc(auth_session.created_at) + WEB_SESSION_LIFETIME:
+            request.state.renewed_session_expiry = _utc(auth_session.expires_at)
+        heartbeat_before = now - timedelta(minutes=5)
+        if _utc(auth_session.last_seen_at) <= heartbeat_before:
+            fields = {"last_seen_at": now}
+            # Password login records its login name. Executor sessions have a fixed lifetime.
+            is_web_session = session.scalar(select(AuthEvent.id).where(
+                AuthEvent.session_id == auth_session.id,
+                AuthEvent.event_type == "login",
+                AuthEvent.result == "success",
+                AuthEvent.login_name.is_not(None),
+            ).limit(1)) is not None
+            if is_web_session:
+                fields["expires_at"] = now + WEB_SESSION_LIFETIME
+            # Own a short transaction; never commit the caller's unit of work.
+            with session.get_bind().engine.begin() as connection:
+                result = connection.execute(update(AuthSession).where(
+                    AuthSession.id == auth_session.id, AuthSession.status == "active",
+                    AuthSession.expires_at > now, AuthSession.last_seen_at <= heartbeat_before,
+                ).values(**fields))
+                if "expires_at" in fields:
+                    expiry = fields["expires_at"] if result.rowcount else connection.scalar(
+                        select(AuthSession.expires_at).where(
+                            AuthSession.id == auth_session.id, AuthSession.status == "active",
+                        )
+                    )
+                    if expiry is not None:
+                        request.state.renewed_session_expiry = _utc(expiry)
     return principal
 
 

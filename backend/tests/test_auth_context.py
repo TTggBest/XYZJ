@@ -13,7 +13,7 @@ import zhiju.permissions as permissions_module
 from zhiju.auth_context import Principal, get_current_principal, get_optional_principal
 from zhiju.database import get_db
 from zhiju.models import (
-    AppUser, AuthSession, Base, Channel, Device, DeviceUserBinding, Permission, RolePermission,
+    AppUser, AuthEvent, AuthSession, Base, Channel, Device, DeviceUserBinding, Permission, RolePermission,
     Tenant, TenantMembership,
 )
 from zhiju.permissions import require_permission, require_super_code_machine
@@ -44,7 +44,7 @@ def context(tmp_path, monkeypatch, request):
     engine = create_engine(url, connect_args={"timeout": 0.1})
     tables = [model.__table__ for model in (
         AppUser, Tenant, TenantMembership, Device, DeviceUserBinding, Permission, RolePermission,
-        AuthSession, Channel,
+        AuthEvent, AuthSession, Channel,
     )]
     Base.metadata.create_all(engine, tables=tables)
     with Session(engine) as db:

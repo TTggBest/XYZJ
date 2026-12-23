@@ -608,3 +608,56 @@ def test_auth_changes_are_not_broadcast_on_the_legacy_business_event_stream(auth
         assert queue.empty()
     finally:
         broker.unsubscribe(tenant_id="tenant", queue=queue)
+
+
+def test_active_web_session_renews_both_database_and_cookie(auth, monkeypatch):
+    from email.utils import parsedate_to_datetime
+    from zhiju import auth_context
+
+    assert login(auth).status_code == 200
+    with Session(auth.engine) as db:
+        original_expiry = utc(db.scalar(select(AuthSession)).expires_at)
+
+    class Clock(datetime):
+        @classmethod
+        def now(cls, tz=None):
+            return instant.astimezone(tz) if tz else instant.replace(tzinfo=None)
+
+    instant = original_expiry - timedelta(minutes=2)
+    monkeypatch.setattr(auth_context, "datetime", Clock)
+    response = auth.client.get(ME)
+    assert response.status_code == 200
+    header = response.headers["set-cookie"]
+    cookie_expiry = parsedate_to_datetime(header.split("expires=", 1)[1].split(";", 1)[0])
+    with Session(auth.engine) as db:
+        renewed = utc(db.scalar(select(AuthSession)).expires_at)
+    assert renewed == instant + timedelta(hours=8)
+    assert cookie_expiry == renewed.replace(microsecond=0)
+    assert "HttpOnly" in header
+
+    instant = original_expiry + timedelta(minutes=1)
+    response = auth.client.get(ME)
+    assert response.status_code == 200
+    assert response.headers["set-cookie"] == header
+
+    instant += timedelta(minutes=5)
+    assert auth.client.get(ME).status_code == 200
+    with Session(auth.engine) as db:
+        assert utc(db.scalar(select(AuthSession)).expires_at) == instant + timedelta(hours=8)
+
+    instant += timedelta(hours=8, seconds=1)
+    assert auth.client.get(ME).status_code == 401
+
+
+def test_executor_session_keeps_fixed_expiry(auth):
+    seed_sessions(auth)
+    expiry = datetime.now(timezone.utc) + timedelta(minutes=20)
+    with Session(auth.engine) as db:
+        db.get(AuthSession, "current").expires_at = expiry
+        db.commit()
+    auth.client.cookies.set("zhiju_session", CURRENT_TOKEN)
+    response = auth.client.get(ME)
+    assert response.status_code == 200
+    assert "set-cookie" not in response.headers
+    with Session(auth.engine) as db:
+        assert utc(db.get(AuthSession, "current").expires_at) == expiry

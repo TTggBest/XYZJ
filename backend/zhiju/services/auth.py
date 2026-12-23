@@ -8,7 +8,7 @@ from fastapi import HTTPException
 from sqlalchemy import select
 from sqlalchemy.orm import Session
 
-from zhiju.auth_context import Principal, _utc
+from zhiju.auth_context import Principal, WEB_SESSION_LIFETIME, _utc
 from zhiju.models import (
     AppUser, AuthEvent, AuthSession, Device, DeviceUserBinding,
     Permission, RolePermission, Tenant, TenantMembership,
@@ -123,7 +123,7 @@ def password_login(
     auth_session = AuthSession(
         user_id=user.id, tenant_id=tenant.id if tenant else None,
         device_id=device.id if device else None, binding_id=binding.id if binding else None,
-        token_digest=digest_token(token), status="active", expires_at=now + timedelta(hours=8),
+        token_digest=digest_token(token), status="active", expires_at=now + WEB_SESSION_LIFETIME,
         created_at=now, last_seen_at=now,
     )
     session.add(auth_session)
