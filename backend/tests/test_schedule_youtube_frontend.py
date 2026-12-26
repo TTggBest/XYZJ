@@ -72,6 +72,10 @@ await click('sync-schedule-channel');
 assert.match(page.nodes.get('viewRoot').innerHTML,/video-warning is-red/);
 await click('schedule-video-review');
 assert.match(page.nodes.get('modalBody').innerHTML,/video-review-issues is-red/);
+warnings=[{code:'identity_conflict',message:'原始文件名与当前剧目不一致，请核对绑定',severity:'error'}];
+await click('sync-schedule-channel');
+assert.match(page.nodes.get('viewRoot').innerHTML,/schedule-video-status video-error">原始文件名与当前剧目不一致/);
+assert.doesNotMatch(page.nodes.get('viewRoot').innerHTML,/语言或剧目错误/);
 warnings=[];
 await click('sync-schedule-channel');
 assert.doesNotMatch(page.nodes.get('viewRoot').innerHTML,/video-warning/);
@@ -146,6 +150,7 @@ async function click(action,id,extra={}){
 await click('go-schedules');
 assert.match(page.nodes.get('viewRoot').innerHTML,/sync-schedule-channel/);
 assert.match(page.nodes.get('viewRoot').innerHTML,/video-warning/);
+assert.match(page.nodes.get('viewRoot').innerHTML,/schedule-video-status video-error">语言错误：英语 → 阿拉伯语频道/);
 await click('schedule-video-review','s1');
 assert.match(page.nodes.get('modalBody').innerHTML,/语言错误/);
 assert.match(page.nodes.get('modalBody').innerHTML,/已定时/);
