@@ -7,7 +7,7 @@ from sqlalchemy import create_engine
 
 from test_schedule_video_edit import _schedule_fixture
 from zhiju.database import TenantSession
-from zhiju.models import Base, Channel, Drama, YoutubeVideo, SyncWatermark, ChannelScheduleEntry
+from zhiju.models import Base, Channel, Drama, DramaAlias, YoutubeVideo, SyncWatermark, ChannelScheduleEntry
 from zhiju.services.schedule_youtube import reconcile_channel_schedules, schedule_video_reviews, select_schedule_video
 from zhiju.services.identity import ConflictError
 
@@ -41,6 +41,66 @@ def add_video(session, schedule, video_id="candidate01", **changes):
     session.add(video)
     session.commit()
     return video
+
+
+@pytest.mark.parametrize("title", ["求求了，能不用马甲闪婚吗_印地语", "求求了能不用马甲闪婚吗_印地语", "本地化标题"])
+def test_punctuation_does_not_prevent_upload_discovery_or_auto_binding(fixture, title):
+    session, schedule, _ = fixture
+    session.get(Channel, schedule.channel_id).default_language = "hi"
+    session.get(Drama, schedule.drama_id).chinese_title = "求求了，能不用马甲闪婚吗"
+    add_video(session, schedule, title=title, original_file_name="求求了能不用马甲闪婚吗_印地语.mp4")
+    review = schedule_video_reviews(session, [schedule], now=NOW)[schedule.id]
+    assert review["videos"][0]["selectable"]
+    assert review["warnings"] == []
+    reconcile_channel_schedules(session, schedule.channel_id, now=NOW)
+    assert schedule.source_video_id == "candidate01"
+
+
+def test_unscheduled_alias_collision_requires_exact_title(fixture):
+    session, schedule, _ = fixture
+    other = _schedule_fixture(session)
+    session.get(Drama, schedule.drama_id).chinese_title = "盛夏，重逢"
+    session.add(DramaAlias(drama_id=other.drama_id, alias="盛夏！重逢", normalized_alias="盛夏!重逢"))
+    video = add_video(session, schedule, original_file_name="盛夏重逢_阿拉伯语.mp4")
+    review = schedule_video_reviews(session, [schedule], now=NOW)[schedule.id]
+    assert "identity_conflict" in [w["code"] for w in review["warnings"]]
+    with pytest.raises(ConflictError):
+        select_schedule_video(session, schedule.id, "candidate01", confirm_unknown=True)
+    reconcile_channel_schedules(session, schedule.channel_id, now=NOW)
+    assert schedule.source_video_id is None
+    video.original_file_name = "盛夏,重逢_阿拉伯语.mp4"
+    session.commit()
+    reconcile_channel_schedules(session, schedule.channel_id, now=NOW)
+    assert schedule.source_video_id == "candidate01"
+
+
+@pytest.mark.parametrize("case", ["wrong_file", "wrong_id", "wrong_title", "language"])
+def test_punctuation_fallback_does_not_override_conflicting_evidence(fixture, case):
+    session, schedule, _ = fixture
+    other = _schedule_fixture(session)
+    session.get(Channel, schedule.channel_id).default_language = "hi"
+    session.get(Drama, schedule.drama_id).chinese_title = "盛夏，重逢"
+    session.get(Drama, other.drama_id).chinese_title = "盛夏，离别"
+    add_video(session, schedule,
+              title="盛夏，离别_印地语" if case == "wrong_title" else "盛夏重逢_印地语",
+              original_file_name={"wrong_file": "盛夏离别_印地语.mp4", "language": "盛夏重逢_印尼语.mp4"}.get(case, "盛夏重逢_印地语.mp4"),
+              drama_id=other.drama_id if case == "wrong_id" else None)
+    review = schedule_video_reviews(session, [schedule], now=NOW)[schedule.id]
+    assert ("language_error" if case == "language" else "identity_conflict") in [w["code"] for w in review["warnings"]]
+    reconcile_channel_schedules(session, schedule.channel_id, now=NOW)
+    assert schedule.source_video_id is None
+
+
+@pytest.mark.parametrize("language", ["巴西葡萄牙语", "pt", "pt-BR", "pt-PT"])
+def test_portuguese_region_variants_are_not_conflicting_languages(fixture, language):
+    session, schedule, _ = fixture
+    session.get(Channel, schedule.channel_id).default_language = "pt-BR"
+    session.get(Drama, schedule.drama_id).chinese_title = "盛夏，重逢"
+    add_video(session, schedule, title="盛夏，重逢_葡萄牙语", original_file_name=f"盛夏重逢_{language}.mp4")
+    review = schedule_video_reviews(session, [schedule], now=NOW)[schedule.id]
+    assert review["videos"][0]["language_check"] == "match"
+    reconcile_channel_schedules(session, schedule.channel_id, now=NOW)
+    assert schedule.source_video_id == "candidate01"
 
 
 @pytest.mark.parametrize("privacy,scheduled,expected,warning", [

@@ -46,9 +46,16 @@ def api_context(monkeypatch):
     engine.dispose()
 
 
-@pytest.mark.parametrize("language,label", [("ar", "阿拉伯语"), ("fil", "菲律宾语")])
-def test_cloud_sync_reads_owner_filename_and_exposes_matching_status_to_schedule_api(api_context, monkeypatch, language, label):
-    client, session, schedule, title = api_context
+@pytest.mark.parametrize("language,label,title,filename", [
+    ("ar", "阿拉伯语", "测试剧", "测试剧"),
+    ("fil", "菲律宾语", "测试剧", "测试剧"),
+    ("hi", "印地语", "求求了，能不用马甲闪婚吗", "求求了能不用马甲闪婚吗"),
+    ("id", "印尼语", "全城笑我胖，他抱着200斤的我直奔婚房", "全城笑我胖他抱着200斤的我直奔婚房"),
+])
+def test_cloud_sync_reads_owner_filename_and_exposes_matching_status_to_schedule_api(api_context, monkeypatch, language, label, title, filename):
+    client, session, schedule, _ = api_context
+    session.get(Drama, schedule.drama_id).chinese_title = title
+    original_file = f"{filename}_{label}.mp4"
     session.get(Channel, schedule.channel_id).default_language = language
     session.commit()
     calls = []
@@ -62,7 +69,7 @@ def test_cloud_sync_reads_owner_filename_and_exposes_matching_status_to_schedule
             return {"items": [{"snippet": {"publishedAt": "2026-10-15T12:00:00Z"}, "contentDetails": {"videoId": "owner-video"}}]}
         assert "fileDetails" in query["part"][0]
         return {"items": [{"id": "owner-video", "snippet": {"title": "运营标题", "publishedAt": "2026-10-15T12:00:00Z"},
-            "status": {"privacyStatus": "unlisted", "uploadStatus": "processed"}, "fileDetails": {"fileName": f"{title}_{label}.mp4"}, "contentDetails": {"duration": "PT1H"}}]}
+            "status": {"privacyStatus": "unlisted", "uploadStatus": "processed"}, "fileDetails": {"fileName": original_file}, "contentDetails": {"duration": "PT1H"}}]}
     monkeypatch.setattr("zhiju.services.youtube_channel_sync._youtube_request_json", google_get)
     response = client.post(f"/api/v3/channels/{schedule.channel_id}/youtube-videos/sync")
     assert response.status_code == 200, response.text
@@ -72,7 +79,9 @@ def test_cloud_sync_reads_owner_filename_and_exposes_matching_status_to_schedule
     assert row["source_video_id"] == "owner-video"
     assert row["is_uploaded"] is True and row["is_published"] is False
     assert row["video_sync"]["selected"]["state"] == "unlisted"
-    assert row["video_sync"]["selected"]["file_name"] == f"{title}_{label}.mp4"
+    assert row["video_sync"]["selected"]["file_name"] == original_file
+    assert row["video_sync"]["selected"]["language_check"] == "match"
+    assert not any(w["code"] in {"identity_conflict", "language_error"} for w in row["video_sync"]["warnings"])
     assert len(calls) == 3
     response = client.post(f"/api/v3/schedules/{schedule.id}/youtube-selection", json={"video_id": "owner-video"})
     assert response.status_code == 200

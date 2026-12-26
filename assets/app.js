@@ -1109,10 +1109,12 @@
       : !item.source_video_id && uploads.length ? uploads.map(v => `<a class="schedule-video-id mono" href="https://www.youtube.com/watch?v=${encodeURIComponent(v.video_id)}" target="_blank" rel="noreferrer">${esc(v.video_id)}</a><span class="cell-sub">${esc(videoStateLabel(v.state))} · 未绑定本次排期</span>`).join("")
       : `<span class="schedule-video-id ${item.source_video_id ? "mono" : "is-empty"}">${esc(item.source_video_id || review?.empty_label || "待补充")}</span>`;
     const warnings = review?.warnings || [];
-    const languageError = warnings.some(w => ["language_error", "identity_conflict"].includes(w.code));
+    const identityErrors = (review?.selected?.warnings ?? warnings)
+      .filter(w => w.code === "language_error" || w.code === "identity_conflict")
+      .map(w => w.message);
     const warning = warnings.length ? `<button class="video-warning ${videoWarningClass(warnings)}" data-action="schedule-video-review" data-id="${item.schedule_id}" aria-label="查看视频同步警告" title="${esc([...new Set(warnings.map(w => w.message))].join('；'))}">${icon("circle-alert")}</button>` : "";
-    const status = languageError ? "语言或剧目错误，请检查" : review?.selected ? videoStateLabel(review.selected.state) : "";
-    const details = review ? `<div class="schedule-video-meta">${status ? `<span class="schedule-video-status ${languageError ? "video-error" : ""}">${esc(status)}${review.selected?.scheduled_at ? ` · ${videoTime(review.selected.scheduled_at, "Asia/Shanghai")}` : ""}</span>` : ""}<button class="video-review-link" data-action="schedule-video-review" data-id="${item.schedule_id}">查看视频</button></div>` : "";
+    const status = [...new Set(identityErrors)].join("；") || (review?.selected ? videoStateLabel(review.selected.state) : "");
+    const details = review ? `<div class="schedule-video-meta">${status ? `<span class="schedule-video-status ${identityErrors.length ? "video-error" : ""}">${esc(status)}${review.selected?.scheduled_at ? ` · ${videoTime(review.selected.scheduled_at, "Asia/Shanghai")}` : ""}</span>` : ""}<button class="video-review-link" data-action="schedule-video-review" data-id="${item.schedule_id}">查看视频</button></div>` : "";
     return `<div class="schedule-video-cell"><div class="schedule-video-main">${link}${warning}<button class="video-cell-action" data-action="edit-${entityType}-video" data-id="${targetId}" aria-label="编辑视频信息" title="编辑视频信息">${icon("pencil")}<span>编辑</span></button></div>${details}</div>`;
   }
 

@@ -1,7 +1,9 @@
 """Local schedule matching. This module never mutates YouTube resources."""
 import re
 import unicodedata
+from collections import defaultdict
 from datetime import datetime, timezone
+from itertools import chain
 
 from sqlalchemy import select
 
@@ -17,6 +19,7 @@ LANGUAGES = {
     "菲律宾语": "fil", "filipino": "fil", "fil": "fil",
     "法语": "fr", "french": "fr", "fr": "fr",
     "巴葡": "pt-BR", "巴葡语": "pt-BR", "巴西葡萄牙语": "pt-BR", "葡萄牙语": "pt", "pt-br": "pt-BR",
+    "pt": "pt", "pt-pt": "pt-PT",
     "印尼": "id", "印尼语": "id", "印度尼西亚语": "id", "indonesian": "id", "id": "id",
     "西班牙语": "es", "西语": "es", "es": "es", "德语": "de", "de": "de",
     "日语": "ja", "ja": "ja", "韩语": "ko", "ko": "ko", "中文": "zh", "zh": "zh",
@@ -41,6 +44,32 @@ def upload_identity(value):
     return (title_key(name), LANGUAGES.get(language.strip().casefold())) if separator else (title_key(stem), None)
 
 
+def _language_key(code):
+    return code.casefold().partition("-")[0]
+
+
+def _layout_key(title):
+    return re.sub(r"""[,、。.!?:;…·“”‘’"'「」『』()【】\[\]—-]""", "", title)
+
+
+def _drama_title_lookup(session):
+    # Include unscheduled titles and aliases: a one-row review must see the
+    # same collisions as a review of the entire tenant's schedule.
+    exact, compact = defaultdict(set), defaultdict(set)
+    for drama_id, name in chain(session.execute(select(Drama.id, Drama.chinese_title)),
+                                session.execute(select(DramaAlias.drama_id, DramaAlias.alias))):
+        key = title_key(name)
+        if key:
+            exact[key].add(drama_id)
+        if reduced := _layout_key(key):
+            compact[reduced].add(drama_id)
+
+    def lookup(key):
+        return exact.get(key) or compact.get(_layout_key(key), set())
+
+    return lookup
+
+
 def _warning(code, message):
     errors = {"youtube_blocked", "blocked", "language_error", "identity_conflict", "wrong_language_scheduled",
               "video_error", "video_unavailable", "video_deleted", "bound_unavailable"}
@@ -54,10 +83,7 @@ def schedule_video_reviews(session, schedules, *, now=None):
     now = now or datetime.now(timezone.utc)
     channel_ids = {s.channel_id for s in schedules}
     channels = {c.id: c for c in session.scalars(select(Channel).where(Channel.id.in_(channel_ids)))}
-    dramas = {d.id: d for d in session.scalars(select(Drama).where(Drama.id.in_({s.drama_id for s in schedules})))}
-    names = {d.id: {title_key(d.chinese_title)} for d in dramas.values()}
-    for alias in session.scalars(select(DramaAlias).where(DramaAlias.drama_id.in_(dramas))):
-        names[alias.drama_id].add(title_key(alias.alias))
+    lookup = _drama_title_lookup(session)
     videos = list(session.scalars(select(YoutubeVideo).where(YoutubeVideo.channel_id.in_(channel_ids))))
     watermarks = {w.channel_id: w for w in session.scalars(select(SyncWatermark).where(
         SyncWatermark.channel_id.in_(channel_ids), SyncWatermark.data_type == "videos"))}
@@ -79,13 +105,21 @@ def schedule_video_reviews(session, schedules, *, now=None):
             file_title, file_language = upload_identity(video.original_file_name)
             video_title, video_language = upload_identity(video.title)
             bound = video.youtube_video_id == schedule.source_video_id
-            if not bound and file_title not in names[schedule.drama_id] and video_title not in names[schedule.drama_id]:
+            file_ids, title_ids = lookup(file_title), lookup(video_title)
+            if not bound and schedule.drama_id not in file_ids and schedule.drama_id not in title_ids:
                 continue
             language = file_language or video_language
-            expected = channel.default_language.casefold()
-            mismatch = language and language.casefold().split("-")[0] != expected.split("-")[0]
-            conflict = bool(file_language and video_language and file_language.casefold() != video_language.casefold())
-            identity_conflict = bool((file_title and file_title not in names[schedule.drama_id]) or (video.drama_id and video.drama_id != schedule.drama_id))
+            mismatch = language and _language_key(language) != _language_key(channel.default_language)
+            conflict = file_language and video_language and _language_key(file_language) != _language_key(video_language)
+            identity_conflict = None
+            if video.drama_id and video.drama_id != schedule.drama_id:
+                identity_conflict = "视频已关联其他剧目，请核对绑定"
+            elif len(file_ids) > 1 or (not file_title and len(title_ids) > 1):
+                identity_conflict = "剧名匹配到多部剧，请核对原始文件名"
+            elif file_title and schedule.drama_id not in file_ids:
+                identity_conflict = "原始文件名与当前剧目不一致，请核对绑定"
+            elif title_ids and schedule.drama_id not in title_ids:
+                identity_conflict = "视频标题指向其他剧目，请核对绑定"
             language_check = "mismatch" if mismatch else "conflict" if conflict else "unknown" if not file_language else "match"
             current = bool(complete and video.last_synced_at and utc(video.last_synced_at) >= utc(watermark.data_through_at))
             # Historical rows remain stored, but missing/deleted uploads must not
@@ -127,7 +161,7 @@ def schedule_video_reviews(session, schedules, *, now=None):
             elif language_check == "unknown":
                 issues.append(_warning("language_unknown", "原始文件名语言无法确认，需人工核对；不是音轨验证"))
             if identity_conflict:
-                issues.append(_warning("identity_conflict", "原始文件名与当前剧目不一致，请核对绑定"))
+                issues.append(_warning("identity_conflict", identity_conflict))
             if video.is_blocked:
                 issues.append(_warning("blocked", "该视频已被标记禁播，不能选择"))
             if not video.uploaded_at:
