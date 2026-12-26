@@ -21,6 +21,7 @@ LEGACY_CID_HEADERS = ['填写方名称', '授权方', '片单名', '视频链接
                       '禁播方（如不是被xiaowu匹配，请务必在此列备注）', '授权证明']
 CID_AUTHORIZER = '杭州小五和她的兄弟们科技有限公司'
 CID_TEMPLATE = Path(__file__).with_name('templates') / 'copyright_issue_import.xlsx'
+BINDING_TEMPLATE = CID_TEMPLATE.with_name('video_registration_import.xlsx')
 VIDEO_ID = re.compile(r'[A-Za-z0-9_-]{11}')
 CHANNEL_ID = re.compile(r'UC[A-Za-z0-9_-]{22}')
 PACKAGE = '译制代运营'
@@ -208,29 +209,42 @@ def match_cid(rows, context):
 
 
 def export_workbook(kind, rows):
-    generated_templates = {
-        'binding': ('视频绑定', BINDING_HEADERS, [24, 50, 28, 25]),
-        'cid-legacy': ('解CID', LEGACY_CID_HEADERS, [22, 58, 48, 62, 65, 25]),
-    }
-    if (kind != 'cid' and kind not in generated_templates) or not rows:
+    if kind not in {'binding', 'cid', 'cid-legacy'} or not rows:
         raise ValueError('没有可导出的数据')
-    template = generated_templates.get(kind)
-    book = Workbook() if template else load_workbook(CID_TEMPLATE)
+    if kind == 'binding':
+        book = load_workbook(BINDING_TEMPLATE)
+        sheet = book.active
+        # The template's merged note at row 3 is the placeholder for the first data row.
+        sheet.unmerge_cells('A3:E3')
+        for index, row in enumerate(rows, start=3):
+            values = [text(v) for v in row['values']]
+            if row.get('issues') or len(values) != len(BINDING_HEADERS):
+                raise ValueError('存在待核对的数据，请重新上传并核对预览')
+            video_id, title, _, language = values
+            if not (video_id and title and language):
+                raise ValueError('视频ID、作品名称和发布语种不能为空')
+            language = XIAOWU_LANGUAGE_NAMES.get(language, language)
+            for column, value in enumerate((video_id, None, title, PACKAGE, language), start=1):
+                cell = sheet.cell(index, column)
+                cell.value = value
+                if value is not None:
+                    cell.data_type = 's'
+        output = BytesIO()
+        book.save(output)
+        return output.getvalue()
+
+    legacy = kind == 'cid-legacy'
+    book = Workbook() if legacy else load_workbook(CID_TEMPLATE)
     sheet = book.active
-    headers = CID_HEADERS
-    if template:
-        sheet.title, headers, widths = template
+    headers = LEGACY_CID_HEADERS if legacy else CID_HEADERS
+    if legacy:
+        sheet.title = '解CID'
         sheet.append(headers)
     for row in rows:
         values = [text(v) for v in row['values']]
         if row.get('issues') or len(values) != len(headers):
             raise ValueError('存在待核对的数据，请重新上传并核对预览')
-        if kind == 'binding':
-            values[2] = PACKAGE
-            values[3] = XIAOWU_LANGUAGE_NAMES.get(values[3], values[3])
-            if not all(values):
-                raise ValueError('视频ID、作品名称和发布语种不能为空')
-        elif kind == 'cid-legacy':
+        if legacy:
             if not all(values[2:5]):
                 raise ValueError('片单名、视频链接和禁播方不能为空')
             values = ['', CID_AUTHORIZER, *values[2:5], '']
@@ -240,18 +254,18 @@ def export_workbook(kind, rows):
         for cell in sheet[sheet.max_row]:
             if cell.value is not None:
                 cell.data_type = 's'
-            if template:
+            if legacy:
                 cell.alignment = Alignment(vertical='center', wrap_text=True)
-        if kind == 'cid-legacy':
+        if legacy:
             link = sheet.cell(sheet.max_row, 4)
             link.hyperlink = values[3]
             link.style = 'Hyperlink'
-    if template:
+    if legacy:
         for cell in sheet[1]:
             cell.font = Font(bold=True, color='FFFFFF')
             cell.fill = PatternFill('solid', fgColor='087F5B')
             cell.alignment = Alignment(vertical='center', wrap_text=True)
-        for i,width in enumerate(widths, 1):
+        for i,width in enumerate((22, 58, 48, 62, 65, 25), 1):
             sheet.column_dimensions[sheet.cell(1,i).column_letter].width = width
         sheet.row_dimensions[1].height = 34
         sheet.freeze_panes = 'A2'

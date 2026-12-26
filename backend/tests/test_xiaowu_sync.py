@@ -1,7 +1,7 @@
 from io import BytesIO
 import pytest
 from openpyxl import Workbook, load_workbook
-from zhiju.services.xiaowu_sync import parse_binding, parse_cid, match_cid, match_binding, export_workbook, BINDING_HEADERS, CID_HEADERS, CID_TEMPLATE
+from zhiju.services.xiaowu_sync import parse_binding, parse_cid, match_cid, match_binding, export_workbook, BINDING_HEADERS, CID_HEADERS, CID_TEMPLATE, BINDING_TEMPLATE
 
 
 def xlsx(rows):
@@ -69,8 +69,10 @@ def test_cid_requires_one_linked_drama_in_the_correct_channel():
 def test_binding_export_exact_headers_and_fixed_package():
     rows=[{'values':['abc','剧名','错误套餐','西班牙语'],'issues':[]}]
     book=load_workbook(BytesIO(export_workbook('binding',rows)))
-    assert list(next(book.active.values))==BINDING_HEADERS
-    assert book.active.cell(2,3).value=='译制代运营'
+    template = load_workbook(BINDING_TEMPLATE)
+    assert book.active.title == template.active.title
+    assert list(book.active.values)[:2] == list(template.active.values)[:2]
+    assert list(book.active.values)[2] == ('abc', None, '剧名', '译制代运营', '西班牙语')
 
 from test_v14_runs import store
 from zhiju.database import TenantSession
@@ -178,4 +180,4 @@ def test_xiaowu_language_names_in_preview_and_existing_export_rows(stored,expect
     assert preview[0]['values'][3]==expected
     # Re-export a preview created before the label correction as well.
     book=load_workbook(BytesIO(export_workbook('binding',[{'values':['v','剧名','译制代运营',stored],'issues':[]} ])))
-    assert book.active.cell(2,4).value==expected
+    assert book.active.cell(3,5).value==expected
